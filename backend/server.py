@@ -876,6 +876,197 @@ async def get_reminders(request: Request):
 async def get_categories():
     return CATEGORIES
 
+# ─── RECURRING EXPENSES ───────────────────────────────────
+@api_router.post("/recurring-expenses")
+async def create_recurring_expense(request: Request):
+    user = await get_current_user(request)
+    body = await request.json()
+
+    recurring_id = f"rec_{uuid.uuid4().hex[:12]}"
+    recurring = {
+        "recurring_id": recurring_id,
+        "group_id": body["group_id"],
+        "description": body["description"],
+        "amount": body["amount"],
+        "currency": body.get("currency", "USD"),
+        "category": body.get("category", "Others"),
+        "paid_by": body["paid_by"],
+        "split_type": body.get("split_type", "equal"),
+        "frequency": body.get("frequency", "monthly"),  # weekly, monthly, yearly
+        "next_due": body.get("next_due", datetime.now(timezone.utc).isoformat()),
+        "active": True,
+        "created_by": user["user_id"],
+        "created_at": datetime.now(timezone.utc)
+    }
+    await db.recurring_expenses.insert_one(recurring)
+
+    await add_activity(
+        "recurring_created", body["group_id"],
+        f"{user['name']} set up recurring expense: '{body['description']}' ({body.get('frequency', 'monthly')})",
+        user["user_id"], user["name"]
+    )
+
+    return {k: v for k, v in recurring.items() if k != "_id"}
+
+@api_router.get("/recurring-expenses")
+async def list_recurring_expenses(request: Request, group_id: Optional[str] = None):
+    user = await get_current_user(request)
+    if group_id:
+        query = {"group_id": group_id}
+    else:
+        groups = await db.groups.find(
+            {"members.user_id": user["user_id"]}, {"group_id": 1, "_id": 0}
+        ).to_list(100)
+        query = {"group_id": {"$in": [g["group_id"] for g in groups]}}
+
+    recurring = await db.recurring_expenses.find(query, {"_id": 0}).to_list(100)
+    return recurring
+
+@api_router.delete("/recurring-expenses/{recurring_id}")
+async def delete_recurring(recurring_id: str, request: Request):
+    await get_current_user(request)
+    await db.recurring_expenses.delete_one({"recurring_id": recurring_id})
+    return {"message": "Recurring expense deleted"}
+
+@api_router.post("/recurring-expenses/{recurring_id}/trigger")
+async def trigger_recurring(recurring_id: str, request: Request):
+    """Manually trigger a recurring expense to create an actual expense."""
+    user = await get_current_user(request)
+    rec = await db.recurring_expenses.find_one({"recurring_id": recurring_id}, {"_id": 0})
+    if not rec:
+        raise HTTPException(status_code=404, detail="Recurring expense not found")
+
+    group = await db.groups.find_one({"group_id": rec["group_id"]}, {"_id": 0})
+    if not group:
+        raise HTTPException(status_code=404, detail="Group not found")
+
+    expense_id = f"exp_{uuid.uuid4().hex[:12]}"
+    member_ids = [m["user_id"] for m in group["members"]]
+    share = round(rec["amount"] / len(member_ids), 2)
+    remainder = round(rec["amount"] - share * len(member_ids), 2)
+    splits = [{"user_id": mid, "amount": round(share + (remainder if i == 0 else 0), 2)} for i, mid in enumerate(member_ids)]
+
+    expense = {
+        "expense_id": expense_id, "group_id": rec["group_id"],
+        "description": f"{rec['description']} (recurring)", "amount": rec["amount"],
+        "currency": rec["currency"], "category": rec["category"],
+        "paid_by": rec["paid_by"], "split_type": "equal",
+        "splits": splits, "notes": f"Auto-generated from recurring: {recurring_id}",
+        "created_by": user["user_id"],
+        "created_at": datetime.now(timezone.utc)
+    }
+    await db.expenses.insert_one(expense)
+
+    payer_name = next((m["name"] for m in group["members"] if m["user_id"] == rec["paid_by"]), "Someone")
+    await add_activity(
+        "expense_added", rec["group_id"],
+        f"{payer_name} paid {rec['currency']} {rec['amount']:.2f} for '{rec['description']}' (recurring)",
+        user["user_id"], user["name"]
+    )
+
+    return {k: v for k, v in expense.items() if k != "_id"}
+
+# ─── SEARCH & FILTER ─────────────────────────────────────
+@api_router.get("/expenses/search/all")
+async def search_expenses(request: Request, q: str = "", category: str = "", min_amount: float = 0, max_amount: float = 999999):
+    user = await get_current_user(request)
+    groups = await db.groups.find(
+        {"members.user_id": user["user_id"]}, {"group_id": 1, "name": 1, "_id": 0}
+    ).to_list(100)
+    group_ids = [g["group_id"] for g in groups]
+    group_map = {g["group_id"]: g["name"] for g in groups}
+
+    query: dict = {"group_id": {"$in": group_ids}}
+    if q:
+        query["description"] = {"$regex": q, "$options": "i"}
+    if category:
+        query["category"] = category
+    if min_amount > 0:
+        query["amount"] = {"$gte": min_amount}
+    if max_amount < 999999:
+        query.setdefault("amount", {})
+        query["amount"]["$lte"] = max_amount
+
+    expenses = await db.expenses.find(query, {"_id": 0}).sort("created_at", -1).to_list(200)
+    for exp in expenses:
+        exp["group_name"] = group_map.get(exp["group_id"], "Unknown")
+    return expenses
+
+# ─── GROUP INVITE LINKS ──────────────────────────────────
+@api_router.post("/groups/{group_id}/invite-link")
+async def create_invite_link(group_id: str, request: Request):
+    user = await get_current_user(request)
+    group = await db.groups.find_one({"group_id": group_id}, {"_id": 0})
+    if not group:
+        raise HTTPException(status_code=404, detail="Group not found")
+
+    invite_code = f"inv_{uuid.uuid4().hex[:16]}"
+    await db.group_invites.insert_one({
+        "invite_code": invite_code,
+        "group_id": group_id,
+        "group_name": group["name"],
+        "created_by": user["user_id"],
+        "uses": 0,
+        "max_uses": 50,
+        "active": True,
+        "created_at": datetime.now(timezone.utc)
+    })
+    return {"invite_code": invite_code, "group_name": group["name"]}
+
+@api_router.post("/groups/join/{invite_code}")
+async def join_via_invite(invite_code: str, request: Request):
+    user = await get_current_user(request)
+    invite = await db.group_invites.find_one({"invite_code": invite_code, "active": True}, {"_id": 0})
+    if not invite:
+        raise HTTPException(status_code=404, detail="Invalid or expired invite link")
+
+    group = await db.groups.find_one({"group_id": invite["group_id"]}, {"_id": 0})
+    if not group:
+        raise HTTPException(status_code=404, detail="Group not found")
+
+    if any(m["user_id"] == user["user_id"] for m in group["members"]):
+        return {"message": "Already a member", "group_id": group["group_id"]}
+
+    new_member = {"user_id": user["user_id"], "email": user["email"], "name": user["name"]}
+    await db.groups.update_one({"group_id": invite["group_id"]}, {"$push": {"members": new_member}})
+    await db.group_invites.update_one({"invite_code": invite_code}, {"$inc": {"uses": 1}})
+
+    await add_activity(
+        "member_added", invite["group_id"],
+        f"{user['name']} joined via invite link",
+        user["user_id"], user["name"]
+    )
+
+    return {"message": "Joined group", "group_id": invite["group_id"], "group_name": group["name"]}
+
+# ─── EXPENSE COMMENTS ────────────────────────────────────
+@api_router.post("/expenses/{expense_id}/comments")
+async def add_comment(expense_id: str, request: Request):
+    user = await get_current_user(request)
+    body = await request.json()
+    text = body.get("text", "").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Comment text required")
+
+    comment = {
+        "comment_id": f"cmt_{uuid.uuid4().hex[:12]}",
+        "expense_id": expense_id,
+        "user_id": user["user_id"],
+        "user_name": user["name"],
+        "text": text,
+        "created_at": datetime.now(timezone.utc)
+    }
+    await db.expense_comments.insert_one(comment)
+    return {k: v for k, v in comment.items() if k != "_id"}
+
+@api_router.get("/expenses/{expense_id}/comments")
+async def get_comments(expense_id: str, request: Request):
+    await get_current_user(request)
+    comments = await db.expense_comments.find(
+        {"expense_id": expense_id}, {"_id": 0}
+    ).sort("created_at", 1).to_list(100)
+    return comments
+
 @api_router.get("/currencies")
 async def get_currencies():
     return CURRENCIES
@@ -908,6 +1099,9 @@ async def startup():
     await db.settlements.create_index("group_id")
     await db.activities.create_index("group_id")
     await db.activities.create_index("created_at")
+    await db.recurring_expenses.create_index("group_id")
+    await db.group_invites.create_index("invite_code", unique=True)
+    await db.expense_comments.create_index("expense_id")
     logger.info("Splitwisely API started. Indexes created.")
 
 @app.on_event("shutdown")

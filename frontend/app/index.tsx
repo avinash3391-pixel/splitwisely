@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet,
   KeyboardAvoidingView, Platform, ActivityIndicator, Alert, ScrollView
@@ -19,6 +19,7 @@ export default function LoginScreen() {
   const [showPassword, setShowPassword] = useState(false);
   const { user, login, loading: authLoading } = useAuth();
   const router = useRouter();
+  const callbackProcessed = useRef(false);
 
   useEffect(() => {
     if (user) {
@@ -26,32 +27,80 @@ export default function LoginScreen() {
     }
   }, [user]);
 
-  useEffect(() => {
-    // Handle Google OAuth redirect on web
-    if (Platform.OS === 'web') {
-      const hash = window.location.hash;
-      if (hash && hash.includes('session_id=')) {
-        const sessionId = hash.split('session_id=')[1]?.split('&')[0];
-        if (sessionId) {
-          handleGoogleCallback(sessionId);
-          window.location.hash = '';
-        }
-      }
-    }
-  }, []);
-
-  const handleGoogleCallback = async (sessionId: string) => {
+  const processSessionId = async (sessionId: string) => {
+    if (callbackProcessed.current) return;
+    callbackProcessed.current = true;
     setLoading(true);
     try {
       const data = await api.post('/api/auth/google-session', { session_id: sessionId });
       await login(data.token, { user_id: data.user_id, email: data.email, name: data.name });
       router.replace('/(tabs)');
     } catch (e: any) {
-      Alert.alert('Error', 'Google sign-in failed');
+      callbackProcessed.current = false;
+      Alert.alert('Error', 'Google sign-in failed. Please try again.');
     } finally {
       setLoading(false);
     }
   };
+
+  const extractSessionId = (url: string): string | null => {
+    if (!url) return null;
+    // Check hash fragment: ...#session_id=xxx
+    const hashMatch = url.match(/[#&?]session_id=([^&]+)/);
+    if (hashMatch) return hashMatch[1];
+    // Check query params: ...?session_id=xxx
+    try {
+      const urlObj = new URL(url);
+      const sid = urlObj.searchParams.get('session_id');
+      if (sid) return sid;
+      // Also check hash as URLSearchParams
+      if (urlObj.hash) {
+        const hashParams = new URLSearchParams(urlObj.hash.substring(1));
+        const hsid = hashParams.get('session_id');
+        if (hsid) return hsid;
+      }
+    } catch {}
+    return null;
+  };
+
+  useEffect(() => {
+    const checkOAuthCallback = async () => {
+      // Web: Check current URL for session_id
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        const fullUrl = window.location.href;
+        const sessionId = extractSessionId(fullUrl);
+        if (sessionId) {
+          // Clean up URL
+          window.history.replaceState(null, '', window.location.pathname);
+          await processSessionId(sessionId);
+          return;
+        }
+      }
+
+      // Native: Check initial URL via Linking
+      try {
+        const initialUrl = await Linking.getInitialURL();
+        if (initialUrl) {
+          const sessionId = extractSessionId(initialUrl);
+          if (sessionId) {
+            await processSessionId(sessionId);
+          }
+        }
+      } catch {}
+    };
+
+    checkOAuthCallback();
+
+    // Listen for URL changes (native deep link callback)
+    const subscription = Linking.addEventListener('url', (event) => {
+      const sessionId = extractSessionId(event.url);
+      if (sessionId) {
+        processSessionId(sessionId);
+      }
+    });
+
+    return () => subscription.remove();
+  }, []);
 
   const handleLogin = async () => {
     if (!email || !password) {
@@ -71,9 +120,8 @@ export default function LoginScreen() {
   };
 
   const handleGoogleLogin = async () => {
-    // REMINDER: DO NOT HARDCODE THE URL, OR ADD ANY FALLBACKS OR REDIRECT URLS, THIS BREAKS THE AUTH
-    if (Platform.OS === 'web') {
-      const redirectUrl = window.location.origin + '/';
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      const redirectUrl = window.location.origin + window.location.pathname;
       window.location.href = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(redirectUrl)}`;
     } else {
       try {
@@ -83,9 +131,9 @@ export default function LoginScreen() {
           redirectUrl
         );
         if (result.type === 'success' && result.url) {
-          const sessionId = result.url.split('session_id=')[1]?.split('&')[0];
+          const sessionId = extractSessionId(result.url);
           if (sessionId) {
-            await handleGoogleCallback(sessionId);
+            await processSessionId(sessionId);
           }
         }
       } catch (e) {

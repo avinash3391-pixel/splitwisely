@@ -1,7 +1,7 @@
 import React, { useState, useCallback } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, ScrollView,
-  ActivityIndicator, RefreshControl, Alert
+  ActivityIndicator, RefreshControl, Alert, Share, Platform
 } from 'react-native';
 import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
@@ -28,6 +28,23 @@ export default function GroupDetailScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [activeTab, setActiveTab] = useState<'expenses' | 'balances'>('expenses');
+
+  const shareInviteLink = async () => {
+    try {
+      const result = await api.post(`/api/groups/${id}/invite-link`, {});
+      const message = `Join my group "${result.group_name}" on Splitwisely! Use invite code: ${result.invite_code}`;
+      if (Platform.OS === 'web') {
+        if (navigator.clipboard) {
+          await navigator.clipboard.writeText(message);
+          Alert.alert('Copied!', 'Invite link copied to clipboard');
+        }
+      } else {
+        await Share.share({ message });
+      }
+    } catch (e) {
+      Alert.alert('Error', 'Failed to create invite link');
+    }
+  };
 
   const fetchData = useCallback(async () => {
     try {
@@ -135,6 +152,28 @@ export default function GroupDetailScreen() {
             </View>
           ))}
         </ScrollView>
+
+        {/* Group Actions */}
+        <View style={styles.groupActionsRow}>
+          <TouchableOpacity
+            testID="share-invite-btn"
+            style={styles.groupActionChip}
+            onPress={shareInviteLink}
+            activeOpacity={0.7}
+          >
+            <Feather name="share-2" size={14} color={Colors.primary} />
+            <Text style={styles.groupActionText}>Invite</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            testID="recurring-btn"
+            style={styles.groupActionChip}
+            onPress={() => router.push({ pathname: '/recurring', params: { groupId: id, groupName: group.name } })}
+            activeOpacity={0.7}
+          >
+            <Feather name="repeat" size={14} color={Colors.primary} />
+            <Text style={styles.groupActionText}>Recurring</Text>
+          </TouchableOpacity>
+        </View>
 
         {/* Tab Toggle */}
         <View style={styles.tabRow}>
@@ -286,7 +325,15 @@ const styles = StyleSheet.create({
   headerInfo: { flex: 1 },
   groupName: { fontSize: 28, fontWeight: '800', color: Colors.textPrimary, letterSpacing: -1 },
   memberCount: { fontSize: 14, color: Colors.textSecondary, marginTop: 2 },
-  membersRow: { marginBottom: Spacing.md },
+  membersRow: { marginBottom: Spacing.sm },
+  groupActionsRow: { flexDirection: 'row', gap: Spacing.sm, marginBottom: Spacing.md },
+  groupActionChip: {
+    flexDirection: 'row', alignItems: 'center', gap: 4,
+    paddingHorizontal: Spacing.md, paddingVertical: 6,
+    borderRadius: BorderRadius.pill, borderWidth: 1, borderColor: Colors.border,
+    backgroundColor: Colors.surface,
+  },
+  groupActionText: { fontSize: 13, fontWeight: '600', color: Colors.primary },
   memberChip: { alignItems: 'center', marginRight: Spacing.md, width: 60 },
   memberAvatar: {
     width: 40, height: 40, borderRadius: 20,

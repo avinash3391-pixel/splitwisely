@@ -84,8 +84,16 @@ export default function DashboardScreen() {
             <Text style={styles.userName}>{user?.name || 'there'}</Text>
           </View>
           <TouchableOpacity
-            testID="receipt-scanner-btn"
+            testID="search-btn"
             style={styles.scanBtn}
+            onPress={() => router.push('/search')}
+            activeOpacity={0.7}
+          >
+            <Feather name="search" size={22} color={Colors.primary} />
+          </TouchableOpacity>
+          <TouchableOpacity
+            testID="receipt-scanner-btn"
+            style={[styles.scanBtn, { marginLeft: 8 }]}
             onPress={() => router.push('/receipt-scanner')}
             activeOpacity={0.7}
           >

@@ -45,6 +45,9 @@ export default function ExpenseDetailScreen() {
   const [editAmount, setEditAmount] = useState('');
   const [editNotes, setEditNotes] = useState('');
   const [saving, setSaving] = useState(false);
+  const [comments, setComments] = useState<any[]>([]);
+  const [newComment, setNewComment] = useState('');
+  const [addingComment, setAddingComment] = useState(false);
 
   useEffect(() => {
     fetchExpense();
@@ -52,8 +55,12 @@ export default function ExpenseDetailScreen() {
 
   const fetchExpense = async () => {
     try {
-      const data = await api.get(`/api/expenses/${id}`);
+      const [data, cmts] = await Promise.all([
+        api.get(`/api/expenses/${id}`),
+        api.get(`/api/expenses/${id}/comments`),
+      ]);
       setExpense(data);
+      setComments(cmts);
       setEditDesc(data.description);
       setEditAmount(data.amount.toString());
       setEditNotes(data.notes || '');
@@ -252,6 +259,57 @@ export default function ExpenseDetailScreen() {
             </View>
           )}
 
+          {/* Comments Section */}
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>COMMENTS ({comments.length})</Text>
+            {comments.map((comment) => (
+              <View key={comment.comment_id} style={styles.commentRow}>
+                <View style={styles.commentAvatar}>
+                  <Text style={styles.commentAvatarText}>{comment.user_name?.charAt(0).toUpperCase()}</Text>
+                </View>
+                <View style={styles.commentContent}>
+                  <Text style={styles.commentName}>{comment.user_name}</Text>
+                  <Text style={styles.commentText}>{comment.text}</Text>
+                </View>
+              </View>
+            ))}
+            <View style={styles.commentInputRow}>
+              <TextInput
+                testID="comment-input"
+                style={styles.commentInput}
+                placeholder="Add a comment..."
+                placeholderTextColor={Colors.secondary}
+                value={newComment}
+                onChangeText={setNewComment}
+              />
+              <TouchableOpacity
+                testID="send-comment-btn"
+                style={styles.sendCommentBtn}
+                onPress={async () => {
+                  if (!newComment.trim()) return;
+                  setAddingComment(true);
+                  try {
+                    await api.post(`/api/expenses/${id}/comments`, { text: newComment.trim() });
+                    setNewComment('');
+                    const cmts = await api.get(`/api/expenses/${id}/comments`);
+                    setComments(cmts);
+                  } catch (e) {
+                    console.error(e);
+                  } finally {
+                    setAddingComment(false);
+                  }
+                }}
+                disabled={addingComment}
+              >
+                {addingComment ? (
+                  <ActivityIndicator size="small" color={Colors.textInverse} />
+                ) : (
+                  <Feather name="send" size={16} color={Colors.textInverse} />
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+
           {/* Delete Button */}
           <TouchableOpacity
             testID="delete-expense-btn"
@@ -345,4 +403,27 @@ const styles = StyleSheet.create({
     gap: Spacing.sm, paddingVertical: Spacing.md, marginTop: Spacing.lg,
   },
   deleteBtnText: { fontSize: 16, fontWeight: '600', color: Colors.danger },
+  commentRow: {
+    flexDirection: 'row', paddingVertical: Spacing.sm,
+    borderBottomWidth: 1, borderBottomColor: Colors.border,
+  },
+  commentAvatar: {
+    width: 32, height: 32, borderRadius: 16,
+    backgroundColor: Colors.surfaceSecondary, justifyContent: 'center', alignItems: 'center',
+    marginRight: Spacing.sm,
+  },
+  commentAvatarText: { fontSize: 13, fontWeight: '700', color: Colors.textPrimary },
+  commentContent: { flex: 1 },
+  commentName: { fontSize: 13, fontWeight: '600', color: Colors.textPrimary },
+  commentText: { fontSize: 14, color: Colors.textPrimary, marginTop: 2, lineHeight: 20 },
+  commentInputRow: { flexDirection: 'row', gap: Spacing.sm, marginTop: Spacing.md },
+  commentInput: {
+    flex: 1, backgroundColor: Colors.surface, borderRadius: BorderRadius.pill,
+    borderWidth: 1, borderColor: Colors.border, paddingHorizontal: Spacing.md,
+    fontSize: 14, color: Colors.textPrimary, minHeight: 44,
+  },
+  sendCommentBtn: {
+    width: 44, height: 44, borderRadius: 22,
+    backgroundColor: Colors.primary, justifyContent: 'center', alignItems: 'center',
+  },
 });
