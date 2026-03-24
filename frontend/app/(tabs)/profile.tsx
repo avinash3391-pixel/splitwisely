@@ -46,8 +46,15 @@ export default function ProfileScreen() {
         text: 'Sign Out',
         style: 'destructive',
         onPress: async () => {
-          await logout();
-          router.replace('/');
+          try {
+            await logout();
+            // Use replace to prevent going back to authenticated screens
+            router.replace('/');
+          } catch (e) {
+            console.error('Logout error:', e);
+            // Even if API fails, still navigate to login
+            router.replace('/');
+          }
         },
       },
     ]);
