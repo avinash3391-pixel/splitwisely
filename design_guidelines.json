@@ -1,0 +1,152 @@
+{
+  "project_type": "react_native_expo",
+  "theme_preference": "light",
+  "design_concept": "Soft Utility mixed with Swiss High-Contrast. Minimal, elegant, neutral tones. Focus on typography, large negative space, and thumb-friendly interactions.",
+  "typography": {
+    "primary_font": "System (iOS: San Francisco, Android: Roboto)",
+    "secondary_font": "System Monospaced or Tabular Nums (for balances and numbers)",
+    "scale": {
+      "h1_balance": { "fontSize": 48, "fontWeight": "800", "letterSpacing": -1.5 },
+      "h2": { "fontSize": 32, "fontWeight": "700", "letterSpacing": -1 },
+      "h3": { "fontSize": 24, "fontWeight": "600", "letterSpacing": -0.5 },
+      "body_large": { "fontSize": 18, "fontWeight": "500", "letterSpacing": -0.2 },
+      "body": { "fontSize": 16, "fontWeight": "400", "letterSpacing": 0 },
+      "caption": { "fontSize": 14, "fontWeight": "500", "letterSpacing": 0.5, "textTransform": "uppercase" }
+    },
+    "rules": [
+      "CRITICAL: All expense amounts and balances MUST use `fontVariant: ['tabular-nums']` to ensure vertical alignment of digits.",
+      "Headings should have tight letter spacing (`letterSpacing: -1` or similar).",
+      "Overlines/Captions should be small, uppercase, and have wide letter spacing (`letterSpacing: 1`).",
+      "Avoid center alignment for lists or data. Left-align descriptions, right-align amounts."
+    ]
+  },
+  "colors": {
+    "background": "#F4F4F4",
+    "surface": "#FFFFFF",
+    "surface_secondary": "#EAEAEA",
+    "primary": "#1A1A1A",
+    "secondary": "#6B6B6B",
+    "border": "#E5E5E5",
+    "success": "#2E5C4E",
+    "success_light": "#EAF2EE",
+    "danger": "#B34135",
+    "danger_light": "#F7EBEA",
+    "text_primary": "#0F0F0F",
+    "text_secondary": "#6B6B6B",
+    "text_inverse": "#FFFFFF",
+    "rules": [
+      "Do not use generic SaaS blues or purples. Stick to the Earthy/Neutral palette.",
+      "Use 'success' (Deep Sage) for 'You are owed' and 'danger' (Muted Terracotta) for 'You owe'.",
+      "Never use pure black (#000000) or pure white unless it's a card surface. Always tint the background slightly (#F4F4F4)."
+    ]
+  },
+  "visual_enhancers": {
+    "shadows": {
+      "sm": { "shadowColor": "#000", "shadowOffset": { "width": 0, "height": 2 }, "shadowOpacity": 0.05, "shadowRadius": 4, "elevation": 2 },
+      "md": { "shadowColor": "#000", "shadowOffset": { "width": 0, "height": 8 }, "shadowOpacity": 0.08, "shadowRadius": 16, "elevation": 4 },
+      "bottom_sheet": { "shadowColor": "#000", "shadowOffset": { "width": 0, "height": -4 }, "shadowOpacity": 0.1, "shadowRadius": 24, "elevation": 10 }
+    },
+    "border_radius": {
+      "sm": 8,
+      "md": 16,
+      "lg": 24,
+      "pill": 999
+    },
+    "rules": [
+      "Keep shadows extremely subtle (opacity < 0.1).",
+      "Use card-less design where possible. Separate list items with generous padding and 1px borders instead of individual cards.",
+      "Bottom sheets should have large border radii (24px) on the top corners."
+    ]
+  },
+  "grids_and_spacing": {
+    "base_unit": 8,
+    "spacing": {
+      "xs": 4,
+      "sm": 8,
+      "md": 16,
+      "lg": 24,
+      "xl": 32,
+      "2xl": 48,
+      "3xl": 64
+    },
+    "rules": [
+      "Use generous spacing. `paddingHorizontal: 24` for main screen containers.",
+      "List items should have at least `paddingVertical: 16` to ensure they are thumb-friendly.",
+      "Do not cramp elements. If an element feels tight, double the spacing."
+    ]
+  },
+  "layouts": {
+    "screens": [
+      "Auth: Immersive full-screen layout. Clean inputs, large primary login button. Subtle abstract texture background.",
+      "Dashboard: Large typography for 'Overall Balance' at the top. Scrollable activity feed below.",
+      "Groups: Horizontal scroll for groups (Bento style or pills), followed by a vertical list of recent group expenses.",
+      "Add Expense: Bottom sheet or modal overlay. Large keypad-like number entry. Thumb-friendly segment controls for split types (Equal, %, Exact)."
+    ],
+    "rules": [
+      "Mobile-First Thumb Zone: Place critical actions (Add Expense, Settle Up) in the bottom third of the screen.",
+      "Bottom Tabs: Use a minimal bottom tab navigator with clear, outline icons.",
+      "Bottom Sheets: Use bottom sheets for 'Add Expense' and 'Settle Up' to keep the user in the context of their current screen."
+    ]
+  },
+  "components": {
+    "buttons": {
+      "primary": "Background #1A1A1A, Text #FFFFFF, borderRadius: 999 (Pill shape), minHeight: 56, justifyContent: 'center', alignItems: 'center'.",
+      "secondary": "Background transparent, Border 1px solid #E5E5E5, Text #1A1A1A, borderRadius: 999, minHeight: 56."
+    },
+    "inputs": {
+      "standard": "Background #F4F4F4 or #FFFFFF, Border 1px solid #E5E5E5, borderRadius: 16, padding: 16, minHeight: 56.",
+      "amount": "Massive transparent input. fontSize: 48, fontWeight: '800', textAlign: 'center'. No borders."
+    },
+    "list_items": {
+      "expense": "Row layout. Left: Category Icon (circular background). Middle: Title and Date. Right: Amount and Split indicator. paddingVertical: 16, borderBottomWidth: 1, borderBottomColor: '#EAEAEA'."
+    }
+  },
+  "motion": {
+    "rules": [
+      "Use React Native `LayoutAnimation` for simple layout changes (e.g., expanding an expense to see who paid).",
+      "For bottom sheets, ensure smooth, uninterrupted sliding animations (use React Native Reanimated or a robust bottom sheet library like `@gorhom/bottom-sheet` if applicable).",
+      "Add subtle active opacity (`activeOpacity={0.7}`) to all `TouchableOpacity` components."
+    ]
+  },
+  "accessibility": {
+    "rules": [
+      "CRITICAL: Minimum touch target size must be 44x44 pixels. Ensure `minHeight: 44` and `minWidth: 44` on all touchables.",
+      "Use `accessible={true}` and appropriate `accessibilityLabel` for icon-only buttons.",
+      "Ensure color contrast for text meets at least 4.5:1. Avoid light gray text on off-white backgrounds.",
+      "All interactive and key informational elements MUST include a `testID` attribute (React Native equivalent of data-testid). Convention: kebab-case, role-based. Example: `testID=\"login-submit-button\"`."
+    ]
+  },
+  "media": {
+    "image_urls": [
+      {
+        "url": "https://images.unsplash.com/photo-1636837955417-2d8a4e49368f?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA1NjZ8MHwxfHNlYXJjaHwyfHxhYnN0cmFjdCUyMG1pbmltYWwlMjB0ZXh0dXJlJTIwbmV1dHJhbHxlbnwwfHx8fDE3NzQzNDU3MTV8MA&ixlib=rb-4.1.0&q=85",
+        "category": "background",
+        "description": "Abstract white minimal fabric texture. Use as a subtle, low-opacity background image for the Login/Signup screens to add depth without clutter."
+      },
+      {
+        "url": "https://images.pexels.com/photos/4226805/pexels-photo-4226805.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
+        "category": "empty_state",
+        "description": "Minimalist wooden clipboard with blank paper. Use as the placeholder/empty state image for the Receipt Scanner screen before a photo is taken."
+      }
+    ]
+  },
+  "instructions_to_main_agent": [
+    "CRITICAL: This is a React Native Expo application. DO NOT use HTML/CSS, Tailwind, or Shadcn UI web components. You must use React Native primitives (`<View>`, `<Text>`, `<TouchableOpacity>`, `<TextInput>`, `<Image>`).",
+    "CRITICAL: All styling MUST be done using React Native's `StyleSheet.create()`. Do not use inline styles unless computing dynamic values.",
+    "Do not use web-only CSS properties. Use React Native Flexbox (`flexDirection`, `justifyContent`, `alignItems`), `paddingHorizontal`, `paddingVertical`, `borderRadius`, etc.",
+    "For icons, use `@expo/vector-icons` (e.g., Feather or Phosphor if available) since this is an Expo project. Prefer thin/light icon weights.",
+    "Implement navigation using React Navigation (`@react-navigation/native`, `@react-navigation/bottom-tabs`, `@react-navigation/native-stack`).",
+    "For the 'Add Expense' and 'Settle Up' flows, implement Bottom Sheets. You can build a custom sliding modal or use a community library. It must feel native and fluid.",
+    "Ensure the AI Receipt Scanner screen provides a camera interface or image picker UI, followed by a skeleton loading state while the 'AI' parses the receipt.",
+    "For Debt Simplification logic (backend), represent the simplified debts clearly on the UI in the 'Settle Up' screen."
+  ],
+  "UNIVERSAL_GUIDELINES_FOR_MAIN_AGENT": [
+    "You tend to converge toward generic outputs. Avoid this: make creative, distinctive mobile layouts that feel premium and tactile.",
+    "Do not center-align the app content container. Respect mobile layout norms: left-align text, use full-width scroll views with horizontal padding.",
+    "Every interaction needs feedback. Use `activeOpacity` on buttons. Add layout animations when list items are removed or added.",
+    "Use 2-3x more spacing than feels comfortable. Cramped mobile designs look cheap. Let the content breathe.",
+    "Always use modern button styles like pill-shaped (borderRadius: 999) with tall tap areas (minHeight: 56px) for main actions.",
+    "NEVER use emojis as icons. Use proper vector icons.",
+    "Add `testID` to all interactive elements for robust automated testing."
+  ]
+}
