@@ -10,11 +10,7 @@ import { api } from '../src/utils/api';
 import { Colors, Spacing, BorderRadius } from '../src/utils/colors';
 import * as WebBrowser from 'expo-web-browser';
 import * as Linking from 'expo-linking';
-import { makeRedirectUri } from 'expo-auth-session';
 import { SafeAreaView } from 'react-native-safe-area-context';
-
-// Required for proper auth session handling
-WebBrowser.maybeCompleteAuthSession();
 
 export default function LoginScreen() {
   const [email, setEmail] = useState('');
@@ -167,11 +163,8 @@ export default function LoginScreen() {
     } else {
       setLoading(true);
       try {
-        // Use makeRedirectUri for better Expo Go compatibility
-        const redirectUrl = makeRedirectUri({
-          scheme: 'splitwisely',
-          path: '/',
-        });
+        // Use Linking.createURL for mobile redirect
+        const redirectUrl = Linking.createURL('/');
         console.log('OAuth redirect URL:', redirectUrl);
         
         const authUrl = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(redirectUrl)}`;
