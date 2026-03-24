@@ -10,7 +10,11 @@ import { api } from '../src/utils/api';
 import { Colors, Spacing, BorderRadius } from '../src/utils/colors';
 import * as WebBrowser from 'expo-web-browser';
 import * as Linking from 'expo-linking';
+import { makeRedirectUri } from 'expo-auth-session';
 import { SafeAreaView } from 'react-native-safe-area-context';
+
+// Required for proper auth session handling
+WebBrowser.maybeCompleteAuthSession();
 
 export default function LoginScreen() {
   const [email, setEmail] = useState('');
@@ -45,21 +49,52 @@ export default function LoginScreen() {
 
   const extractSessionId = (url: string): string | null => {
     if (!url) return null;
-    // Check hash fragment: ...#session_id=xxx
+    console.log('Extracting session_id from URL:', url);
+    
+    // Check hash fragment: ...#session_id=xxx or ...#/session_id=xxx
     const hashMatch = url.match(/[#&?]session_id=([^&]+)/);
-    if (hashMatch) return hashMatch[1];
+    if (hashMatch) {
+      console.log('Found session_id in hash:', hashMatch[1]);
+      return decodeURIComponent(hashMatch[1]);
+    }
+    
     // Check query params: ...?session_id=xxx
     try {
       const urlObj = new URL(url);
       const sid = urlObj.searchParams.get('session_id');
-      if (sid) return sid;
+      if (sid) {
+        console.log('Found session_id in query params:', sid);
+        return decodeURIComponent(sid);
+      }
       // Also check hash as URLSearchParams
       if (urlObj.hash) {
-        const hashParams = new URLSearchParams(urlObj.hash.substring(1));
+        const hashString = urlObj.hash.substring(1);
+        // Handle both #session_id=xxx and #/path?session_id=xxx
+        const hashParams = new URLSearchParams(hashString.replace(/^\/?\??/, ''));
         const hsid = hashParams.get('session_id');
-        if (hsid) return hsid;
+        if (hsid) {
+          console.log('Found session_id in hash params:', hsid);
+          return decodeURIComponent(hsid);
+        }
+        // Also try parsing as direct key=value
+        const directMatch = hashString.match(/session_id=([^&]+)/);
+        if (directMatch) {
+          console.log('Found session_id direct in hash:', directMatch[1]);
+          return decodeURIComponent(directMatch[1]);
+        }
       }
-    } catch {}
+    } catch (e) {
+      console.log('URL parsing error:', e);
+    }
+    
+    // Last resort: try raw regex on the full URL
+    const rawMatch = url.match(/session_id=([^&\s#]+)/);
+    if (rawMatch) {
+      console.log('Found session_id via raw regex:', rawMatch[1]);
+      return decodeURIComponent(rawMatch[1]);
+    }
+    
+    console.log('No session_id found in URL');
     return null;
   };
 
@@ -80,21 +115,27 @@ export default function LoginScreen() {
       // Native: Check initial URL via Linking
       try {
         const initialUrl = await Linking.getInitialURL();
+        console.log('Initial URL on mount:', initialUrl);
         if (initialUrl) {
           const sessionId = extractSessionId(initialUrl);
           if (sessionId) {
+            console.log('Processing session from initial URL');
             await processSessionId(sessionId);
           }
         }
-      } catch {}
+      } catch (e) {
+        console.log('Error getting initial URL:', e);
+      }
     };
 
     checkOAuthCallback();
 
     // Listen for URL changes (native deep link callback)
     const subscription = Linking.addEventListener('url', (event) => {
+      console.log('URL event received:', event.url);
       const sessionId = extractSessionId(event.url);
       if (sessionId) {
+        console.log('Processing session from URL event');
         processSessionId(sessionId);
       }
     });
@@ -124,20 +165,49 @@ export default function LoginScreen() {
       const redirectUrl = window.location.origin + window.location.pathname;
       window.location.href = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(redirectUrl)}`;
     } else {
+      setLoading(true);
       try {
-        const redirectUrl = Linking.createURL('/');
-        const result = await WebBrowser.openAuthSessionAsync(
-          `https://auth.emergentagent.com/?redirect=${encodeURIComponent(redirectUrl)}`,
-          redirectUrl
-        );
+        // Use makeRedirectUri for better Expo Go compatibility
+        const redirectUrl = makeRedirectUri({
+          scheme: 'splitwisely',
+          path: '/',
+        });
+        console.log('OAuth redirect URL:', redirectUrl);
+        
+        const authUrl = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(redirectUrl)}`;
+        console.log('Opening auth URL:', authUrl);
+        
+        const result = await WebBrowser.openAuthSessionAsync(authUrl, redirectUrl);
+        console.log('WebBrowser result:', JSON.stringify(result));
+        
         if (result.type === 'success' && result.url) {
+          console.log('Success URL:', result.url);
           const sessionId = extractSessionId(result.url);
+          console.log('Extracted session_id:', sessionId);
           if (sessionId) {
             await processSessionId(sessionId);
+          } else {
+            Alert.alert('Error', 'Could not extract session from Google sign-in response.');
+          }
+        } else if (result.type === 'cancel') {
+          console.log('User cancelled Google sign-in');
+          // User cancelled - don't show error
+        } else if (result.type === 'dismiss') {
+          console.log('Browser was dismissed');
+          // Check if we got a session via deep link already
+          if (!callbackProcessed.current) {
+            // Give a moment for deep link to fire
+            await new Promise(resolve => setTimeout(resolve, 1000));
+            if (!callbackProcessed.current) {
+              Alert.alert('Info', 'Sign-in was interrupted. Please try again.');
+            }
           }
         }
-      } catch (e) {
-        Alert.alert('Error', 'Google sign-in failed');
+      } catch (e: any) {
+        console.error('Google OAuth error:', e);
+        Alert.alert('Error', 'Google sign-in failed. Please try again.');
+      } finally {
+        setLoading(false);
       }
     }
   };

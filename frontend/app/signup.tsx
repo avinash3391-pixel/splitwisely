@@ -33,7 +33,19 @@ export default function SignupScreen() {
       await login(data.token, { user_id: data.user_id, email: data.email, name: data.name });
       router.replace('/(tabs)');
     } catch (e: any) {
-      Alert.alert('Error', 'Signup failed. Email may already be registered.');
+      // Parse actual error message from backend
+      let errorMessage = 'Signup failed. Please try again.';
+      try {
+        const errorText = e.message || '';
+        if (errorText.includes('already registered')) {
+          errorMessage = 'This email is already registered. Please sign in instead.';
+        } else if (errorText.includes('400') || errorText.includes('Email')) {
+          errorMessage = 'This email is already registered. Please sign in instead.';
+        } else if (errorText) {
+          errorMessage = errorText;
+        }
+      } catch {}
+      Alert.alert('Signup Failed', errorMessage);
     } finally {
       setLoading(false);
     }
