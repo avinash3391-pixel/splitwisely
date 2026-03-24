@@ -11,6 +11,9 @@ export default function RootLayout() {
         <Stack.Screen name="signup" />
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="group/[id]" options={{ presentation: 'card' }} />
+        <Stack.Screen name="expense/[id]" options={{ presentation: 'card' }} />
+        <Stack.Screen name="analytics" options={{ presentation: 'card' }} />
+        <Stack.Screen name="friends" options={{ presentation: 'card' }} />
         <Stack.Screen name="add-expense" options={{ presentation: 'modal' }} />
         <Stack.Screen name="settle-up" options={{ presentation: 'modal' }} />
         <Stack.Screen name="receipt-scanner" options={{ presentation: 'modal' }} />

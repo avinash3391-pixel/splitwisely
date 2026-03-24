@@ -167,6 +167,7 @@ export default function GroupDetailScreen() {
                   key={expense.expense_id}
                   testID={`expense-${expense.expense_id}`}
                   style={styles.expenseRow}
+                  onPress={() => router.push(`/expense/${expense.expense_id}`)}
                   onLongPress={() => deleteExpense(expense.expense_id)}
                   activeOpacity={0.7}
                 >

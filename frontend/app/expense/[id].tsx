@@ -1,0 +1,348 @@
+import React, { useState, useEffect } from 'react';
+import {
+  View, Text, TouchableOpacity, StyleSheet, ScrollView,
+  ActivityIndicator, Alert, TextInput, KeyboardAvoidingView, Platform
+} from 'react-native';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { Feather } from '@expo/vector-icons';
+import { useAuth } from '../../src/context/AuthContext';
+import { api } from '../../src/utils/api';
+import { Colors, Spacing, BorderRadius, Shadows } from '../../src/utils/colors';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+const CATEGORY_ICONS: Record<string, string> = {
+  'Food & Drink': 'coffee', 'Groceries': 'shopping-cart', 'Transportation': 'truck',
+  'Entertainment': 'film', 'Shopping': 'shopping-bag', 'Utilities': 'zap',
+  'Rent': 'home', 'Travel': 'map-pin', 'Healthcare': 'heart',
+  'Education': 'book', 'Personal': 'user', 'Sports': 'activity',
+  'Gifts': 'gift', 'Business': 'briefcase', 'Others': 'more-horizontal',
+};
+
+interface ExpenseDetail {
+  expense_id: string;
+  group_id: string;
+  group_name: string;
+  description: string;
+  amount: number;
+  currency: string;
+  category: string;
+  paid_by: string;
+  paid_by_name: string;
+  split_type: string;
+  splits: { user_id: string; amount: number; name: string }[];
+  notes: string;
+  created_at: string;
+}
+
+export default function ExpenseDetailScreen() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const { user } = useAuth();
+  const router = useRouter();
+  const [expense, setExpense] = useState<ExpenseDetail | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [editing, setEditing] = useState(false);
+  const [editDesc, setEditDesc] = useState('');
+  const [editAmount, setEditAmount] = useState('');
+  const [editNotes, setEditNotes] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    fetchExpense();
+  }, [id]);
+
+  const fetchExpense = async () => {
+    try {
+      const data = await api.get(`/api/expenses/${id}`);
+      setExpense(data);
+      setEditDesc(data.description);
+      setEditAmount(data.amount.toString());
+      setEditNotes(data.notes || '');
+    } catch (e) {
+      console.error('Fetch expense error:', e);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSave = async () => {
+    if (!editDesc.trim() || !editAmount || parseFloat(editAmount) <= 0) {
+      Alert.alert('Error', 'Enter valid description and amount');
+      return;
+    }
+    setSaving(true);
+    try {
+      await api.put(`/api/expenses/${id}`, {
+        description: editDesc.trim(),
+        amount: parseFloat(editAmount),
+        notes: editNotes,
+      });
+      await fetchExpense();
+      setEditing(false);
+    } catch (e) {
+      Alert.alert('Error', 'Failed to update expense');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDelete = () => {
+    Alert.alert('Delete Expense', 'This action cannot be undone.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete', style: 'destructive',
+        onPress: async () => {
+          try {
+            await api.delete(`/api/expenses/${id}`);
+            router.back();
+          } catch (e) {
+            Alert.alert('Error', 'Failed to delete');
+          }
+        }
+      }
+    ]);
+  };
+
+  const formatDate = (dateStr: string) => {
+    return new Date(dateStr).toLocaleDateString('en-US', {
+      weekday: 'short', month: 'short', day: 'numeric', year: 'numeric'
+    });
+  };
+
+  if (loading) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color={Colors.primary} />
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (!expense) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.loadingContainer}>
+          <Text style={styles.errorText}>Expense not found</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  return (
+    <SafeAreaView style={styles.container}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        style={{ flex: 1 }}
+      >
+        <View style={styles.header}>
+          <TouchableOpacity testID="back-from-expense" onPress={() => router.back()}>
+            <Feather name="arrow-left" size={24} color={Colors.textPrimary} />
+          </TouchableOpacity>
+          <Text style={styles.headerTitle}>Expense Detail</Text>
+          {editing ? (
+            <TouchableOpacity testID="save-expense-edit" onPress={handleSave} disabled={saving}>
+              {saving ? <ActivityIndicator size="small" color={Colors.success} /> : (
+                <Text style={styles.saveText}>Save</Text>
+              )}
+            </TouchableOpacity>
+          ) : (
+            <TouchableOpacity testID="edit-expense-btn" onPress={() => setEditing(true)}>
+              <Feather name="edit-2" size={20} color={Colors.textPrimary} />
+            </TouchableOpacity>
+          )}
+        </View>
+
+        <ScrollView contentContainerStyle={styles.scrollContent}>
+          {/* Category Icon & Amount */}
+          <View style={styles.topSection}>
+            <View style={styles.categoryIconLarge}>
+              <Feather
+                name={(CATEGORY_ICONS[expense.category] || 'more-horizontal') as any}
+                size={28}
+                color={Colors.textPrimary}
+              />
+            </View>
+            <View style={styles.categoryBadge}>
+              <Text style={styles.categoryBadgeText}>{expense.category}</Text>
+            </View>
+            {editing ? (
+              <TextInput
+                testID="edit-expense-amount"
+                style={styles.editAmountInput}
+                value={editAmount}
+                onChangeText={setEditAmount}
+                keyboardType="decimal-pad"
+                placeholder="0.00"
+              />
+            ) : (
+              <Text style={styles.amountText}>
+                {expense.currency} {expense.amount.toFixed(2)}
+              </Text>
+            )}
+            {editing ? (
+              <TextInput
+                testID="edit-expense-desc"
+                style={styles.editDescInput}
+                value={editDesc}
+                onChangeText={setEditDesc}
+                placeholder="Description"
+              />
+            ) : (
+              <Text style={styles.descriptionText}>{expense.description}</Text>
+            )}
+          </View>
+
+          {/* Info Cards */}
+          <View style={styles.infoCard}>
+            <View style={styles.infoRow}>
+              <Text style={styles.infoLabel}>Group</Text>
+              <Text style={styles.infoValue}>{expense.group_name}</Text>
+            </View>
+            <View style={styles.infoRow}>
+              <Text style={styles.infoLabel}>Paid by</Text>
+              <Text style={styles.infoValue}>
+                {expense.paid_by === user?.user_id ? 'You' : expense.paid_by_name}
+              </Text>
+            </View>
+            <View style={styles.infoRow}>
+              <Text style={styles.infoLabel}>Split type</Text>
+              <Text style={[styles.infoValue, { textTransform: 'capitalize' }]}>{expense.split_type}</Text>
+            </View>
+            <View style={styles.infoRow}>
+              <Text style={styles.infoLabel}>Date</Text>
+              <Text style={styles.infoValue}>{formatDate(expense.created_at)}</Text>
+            </View>
+          </View>
+
+          {/* Split Details */}
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>SPLIT BREAKDOWN</Text>
+            {expense.splits.map((split, idx) => (
+              <View key={idx} style={styles.splitRow}>
+                <View style={styles.splitAvatar}>
+                  <Text style={styles.splitAvatarText}>{split.name.charAt(0).toUpperCase()}</Text>
+                </View>
+                <Text style={styles.splitName}>
+                  {split.user_id === user?.user_id ? 'You' : split.name}
+                </Text>
+                <Text style={styles.splitAmount}>
+                  {expense.currency} {split.amount.toFixed(2)}
+                </Text>
+              </View>
+            ))}
+          </View>
+
+          {/* Notes */}
+          {(editing || expense.notes) && (
+            <View style={styles.section}>
+              <Text style={styles.sectionTitle}>NOTES</Text>
+              {editing ? (
+                <TextInput
+                  testID="edit-expense-notes"
+                  style={styles.notesInput}
+                  value={editNotes}
+                  onChangeText={setEditNotes}
+                  placeholder="Add a note..."
+                  placeholderTextColor={Colors.secondary}
+                  multiline
+                />
+              ) : (
+                <Text style={styles.notesText}>{expense.notes || 'No notes'}</Text>
+              )}
+            </View>
+          )}
+
+          {/* Delete Button */}
+          <TouchableOpacity
+            testID="delete-expense-btn"
+            style={styles.deleteBtn}
+            onPress={handleDelete}
+            activeOpacity={0.7}
+          >
+            <Feather name="trash-2" size={18} color={Colors.danger} />
+            <Text style={styles.deleteBtnText}>Delete Expense</Text>
+          </TouchableOpacity>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: Colors.background },
+  loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
+  errorText: { fontSize: 16, color: Colors.textSecondary },
+  header: {
+    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+    paddingHorizontal: Spacing.lg, paddingVertical: Spacing.md,
+    borderBottomWidth: 1, borderBottomColor: Colors.border,
+  },
+  headerTitle: { fontSize: 18, fontWeight: '700', color: Colors.textPrimary },
+  saveText: { fontSize: 16, fontWeight: '700', color: Colors.success },
+  scrollContent: { paddingHorizontal: Spacing.lg, paddingBottom: 100 },
+  topSection: { alignItems: 'center', paddingVertical: Spacing.xl },
+  categoryIconLarge: {
+    width: 64, height: 64, borderRadius: 32,
+    backgroundColor: Colors.surfaceSecondary, justifyContent: 'center', alignItems: 'center',
+    marginBottom: Spacing.md,
+  },
+  categoryBadge: {
+    backgroundColor: Colors.successLight, paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.xs, borderRadius: BorderRadius.pill, marginBottom: Spacing.md,
+  },
+  categoryBadgeText: { fontSize: 13, fontWeight: '600', color: Colors.success },
+  amountText: {
+    fontSize: 40, fontWeight: '800', color: Colors.textPrimary,
+    fontVariant: ['tabular-nums'], letterSpacing: -1.5,
+  },
+  descriptionText: { fontSize: 18, fontWeight: '500', color: Colors.textSecondary, marginTop: Spacing.xs },
+  editAmountInput: {
+    fontSize: 40, fontWeight: '800', color: Colors.textPrimary, textAlign: 'center',
+    borderBottomWidth: 2, borderBottomColor: Colors.primary, paddingBottom: 4,
+    fontVariant: ['tabular-nums'], letterSpacing: -1.5,
+  },
+  editDescInput: {
+    fontSize: 18, fontWeight: '500', color: Colors.textPrimary, textAlign: 'center',
+    borderBottomWidth: 1, borderBottomColor: Colors.border, paddingBottom: 4,
+    marginTop: Spacing.sm, minWidth: 200,
+  },
+  infoCard: {
+    backgroundColor: Colors.surface, borderRadius: BorderRadius.md,
+    padding: Spacing.md, marginBottom: Spacing.lg, ...Shadows.sm,
+  },
+  infoRow: {
+    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+    paddingVertical: Spacing.sm, borderBottomWidth: 1, borderBottomColor: Colors.border,
+  },
+  infoLabel: { fontSize: 14, color: Colors.textSecondary },
+  infoValue: { fontSize: 15, fontWeight: '600', color: Colors.textPrimary },
+  section: { marginBottom: Spacing.lg },
+  sectionTitle: {
+    fontSize: 12, fontWeight: '600', color: Colors.textSecondary,
+    letterSpacing: 1, marginBottom: Spacing.md,
+  },
+  splitRow: {
+    flexDirection: 'row', alignItems: 'center',
+    paddingVertical: Spacing.sm, borderBottomWidth: 1, borderBottomColor: Colors.border,
+  },
+  splitAvatar: {
+    width: 36, height: 36, borderRadius: 18,
+    backgroundColor: Colors.surfaceSecondary, justifyContent: 'center', alignItems: 'center',
+    marginRight: Spacing.md,
+  },
+  splitAvatarText: { fontSize: 14, fontWeight: '700', color: Colors.textPrimary },
+  splitName: { flex: 1, fontSize: 15, fontWeight: '500', color: Colors.textPrimary },
+  splitAmount: { fontSize: 15, fontWeight: '700', color: Colors.textPrimary, fontVariant: ['tabular-nums'] },
+  notesInput: {
+    backgroundColor: Colors.surface, borderRadius: BorderRadius.md,
+    borderWidth: 1, borderColor: Colors.border, padding: Spacing.md,
+    fontSize: 15, color: Colors.textPrimary, minHeight: 80,
+    textAlignVertical: 'top',
+  },
+  notesText: { fontSize: 15, color: Colors.textPrimary, lineHeight: 22 },
+  deleteBtn: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+    gap: Spacing.sm, paddingVertical: Spacing.md, marginTop: Spacing.lg,
+  },
+  deleteBtnText: { fontSize: 16, fontWeight: '600', color: Colors.danger },
+});

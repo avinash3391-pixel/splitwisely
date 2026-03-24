@@ -683,6 +683,195 @@ async def ai_scan_receipt(request: Request):
         return {"error": str(e), "total": 0, "items": [], "suggested_category": "Others"}
 
 # ─── UTILITY ROUTES ───────────────────────────────────────
+# ─── ANALYTICS ROUTES ─────────────────────────────────────
+@api_router.get("/analytics/spending")
+async def get_spending_analytics(request: Request, days: int = 30):
+    user = await get_current_user(request)
+    groups = await db.groups.find(
+        {"members.user_id": user["user_id"]}, {"_id": 0}
+    ).to_list(100)
+    group_ids = [g["group_id"] for g in groups]
+
+    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+    expenses = await db.expenses.find(
+        {"group_id": {"$in": group_ids}, "created_at": {"$gte": cutoff}},
+        {"_id": 0}
+    ).to_list(5000)
+
+    # By category
+    by_category = {}
+    by_month = {}
+    by_group = {}
+    total_spent = 0
+
+    for exp in expenses:
+        user_share = 0
+        for split in exp.get("splits", []):
+            if split["user_id"] == user["user_id"]:
+                user_share = split["amount"]
+                break
+
+        if user_share > 0:
+            total_spent += user_share
+            cat = exp.get("category", "Others")
+            by_category[cat] = by_category.get(cat, 0) + user_share
+
+            month_key = exp["created_at"].strftime("%Y-%m") if hasattr(exp["created_at"], "strftime") else str(exp["created_at"])[:7]
+            by_month[month_key] = by_month.get(month_key, 0) + user_share
+
+            gid = exp["group_id"]
+            gname = next((g["name"] for g in groups if g["group_id"] == gid), "Unknown")
+            by_group[gname] = by_group.get(gname, 0) + user_share
+
+    return {
+        "total_spent": round(total_spent, 2),
+        "by_category": [{"category": k, "amount": round(v, 2)} for k, v in sorted(by_category.items(), key=lambda x: -x[1])],
+        "by_month": [{"month": k, "amount": round(v, 2)} for k, v in sorted(by_month.items())],
+        "by_group": [{"group": k, "amount": round(v, 2)} for k, v in sorted(by_group.items(), key=lambda x: -x[1])],
+        "expense_count": len(expenses),
+        "top_category": max(by_category, key=by_category.get) if by_category else "None",
+    }
+
+# ─── FRIENDS ROUTES ───────────────────────────────────────
+@api_router.get("/friends")
+async def get_friends(request: Request):
+    user = await get_current_user(request)
+    groups = await db.groups.find(
+        {"members.user_id": user["user_id"]}, {"_id": 0}
+    ).to_list(100)
+
+    friends_map = {}
+    for g in groups:
+        for m in g["members"]:
+            if m["user_id"] != user["user_id"] and m["user_id"] not in friends_map:
+                friends_map[m["user_id"]] = {
+                    "user_id": m["user_id"],
+                    "name": m["name"],
+                    "email": m["email"],
+                    "shared_groups": []
+                }
+            if m["user_id"] != user["user_id"]:
+                friends_map[m["user_id"]]["shared_groups"].append(g["name"])
+
+    # Calculate balance with each friend
+    friends_list = []
+    for friend_id, friend_data in friends_map.items():
+        balance = 0
+        for g in groups:
+            member_ids = [m["user_id"] for m in g["members"]]
+            if friend_id not in member_ids:
+                continue
+            net = await compute_net_balances(g["group_id"])
+            simplified = simplify_debts(net)
+            for t in simplified:
+                if t["from_user"] == user["user_id"] and t["to_user"] == friend_id:
+                    balance -= t["amount"]
+                elif t["from_user"] == friend_id and t["to_user"] == user["user_id"]:
+                    balance += t["amount"]
+        friend_data["balance"] = round(balance, 2)
+        friends_list.append(friend_data)
+
+    return friends_list
+
+# ─── EXPENSE DETAIL/EDIT ─────────────────────────────────
+@api_router.get("/expenses/{expense_id}")
+async def get_expense_detail(expense_id: str, request: Request):
+    await get_current_user(request)
+    expense = await db.expenses.find_one({"expense_id": expense_id}, {"_id": 0})
+    if not expense:
+        raise HTTPException(status_code=404, detail="Expense not found")
+
+    group = await db.groups.find_one({"group_id": expense["group_id"]}, {"_id": 0})
+    member_map = {m["user_id"]: m["name"] for m in group["members"]} if group else {}
+    expense["paid_by_name"] = member_map.get(expense["paid_by"], "Unknown")
+    expense["group_name"] = group["name"] if group else "Unknown"
+    for split in expense.get("splits", []):
+        split["name"] = member_map.get(split["user_id"], "Unknown")
+
+    return expense
+
+@api_router.put("/expenses/{expense_id}")
+async def update_expense(expense_id: str, request: Request):
+    user = await get_current_user(request)
+    body = await request.json()
+    expense = await db.expenses.find_one({"expense_id": expense_id}, {"_id": 0})
+    if not expense:
+        raise HTTPException(status_code=404, detail="Expense not found")
+
+    update = {}
+    for field in ["description", "amount", "currency", "category", "notes"]:
+        if field in body:
+            update[field] = body[field]
+
+    if "amount" in update and "split_type" not in body:
+        # Recalculate equal splits
+        group = await db.groups.find_one({"group_id": expense["group_id"]}, {"_id": 0})
+        if group and expense.get("split_type") == "equal":
+            member_ids = [m["user_id"] for m in group["members"]]
+            share = round(update["amount"] / len(member_ids), 2)
+            remainder = round(update["amount"] - share * len(member_ids), 2)
+            splits = []
+            for i, mid in enumerate(member_ids):
+                amt = share + (remainder if i == 0 else 0)
+                splits.append({"user_id": mid, "amount": round(amt, 2)})
+            update["splits"] = splits
+
+    if update:
+        await db.expenses.update_one({"expense_id": expense_id}, {"$set": update})
+
+    await add_activity(
+        "expense_edited", expense["group_id"],
+        f"{user['name']} edited expense '{body.get('description', expense['description'])}'",
+        user["user_id"], user["name"]
+    )
+
+    updated = await db.expenses.find_one({"expense_id": expense_id}, {"_id": 0})
+    return updated
+
+# ─── REMINDERS ────────────────────────────────────────────
+@api_router.post("/reminders")
+async def send_reminder(request: Request):
+    user = await get_current_user(request)
+    body = await request.json()
+    to_user_id = body.get("to_user_id")
+    group_id = body.get("group_id")
+    amount = body.get("amount", 0)
+
+    to_user = await db.users.find_one({"user_id": to_user_id}, {"_id": 0, "password_hash": 0})
+    if not to_user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    reminder = {
+        "reminder_id": f"rem_{uuid.uuid4().hex[:12]}",
+        "from_user": user["user_id"],
+        "from_name": user["name"],
+        "to_user": to_user_id,
+        "to_name": to_user["name"],
+        "group_id": group_id,
+        "amount": amount,
+        "status": "sent",
+        "created_at": datetime.now(timezone.utc)
+    }
+    await db.reminders.insert_one(reminder)
+
+    await add_activity(
+        "reminder_sent", group_id,
+        f"{user['name']} reminded {to_user['name']} about ${amount:.2f}",
+        user["user_id"], user["name"]
+    )
+
+    return {k: v for k, v in reminder.items() if k != "_id"}
+
+@api_router.get("/reminders")
+async def get_reminders(request: Request):
+    user = await get_current_user(request)
+    reminders = await db.reminders.find(
+        {"$or": [{"from_user": user["user_id"]}, {"to_user": user["user_id"]}]},
+        {"_id": 0}
+    ).sort("created_at", -1).to_list(50)
+    return reminders
+
+# ─── UTILITY ROUTES ───────────────────────────────────────
 @api_router.get("/categories")
 async def get_categories():
     return CATEGORIES

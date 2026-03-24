@@ -151,15 +151,48 @@ export default function DashboardScreen() {
           </TouchableOpacity>
 
           <TouchableOpacity
-            testID="quick-new-group-btn"
+            testID="quick-analytics-btn"
             style={styles.quickActionBtn}
+            onPress={() => router.push('/analytics')}
+            activeOpacity={0.7}
+          >
+            <View style={[styles.quickActionIcon, { backgroundColor: '#EDE8F5' }]}>
+              <Feather name="bar-chart-2" size={22} color="#6B4C9A" />
+            </View>
+            <Text style={styles.quickActionText}>Analytics</Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* Friends & Groups Row */}
+        <View style={styles.quickActionsSecondary}>
+          <TouchableOpacity
+            testID="quick-friends-btn"
+            style={styles.quickActionBtnSmall}
+            onPress={() => router.push('/friends')}
+            activeOpacity={0.7}
+          >
+            <Feather name="heart" size={18} color={Colors.primary} />
+            <Text style={styles.quickActionSmallText}>Friends</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            testID="quick-new-group-btn"
+            style={styles.quickActionBtnSmall}
             onPress={() => router.push('/(tabs)/groups')}
             activeOpacity={0.7}
           >
-            <View style={[styles.quickActionIcon, { backgroundColor: '#F0EAF5' }]}>
-              <Feather name="users" size={22} color="#6B4C9A" />
-            </View>
-            <Text style={styles.quickActionText}>Groups</Text>
+            <Feather name="users" size={18} color={Colors.primary} />
+            <Text style={styles.quickActionSmallText}>Groups</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            testID="quick-receipt-btn"
+            style={styles.quickActionBtnSmall}
+            onPress={() => router.push('/receipt-scanner')}
+            activeOpacity={0.7}
+          >
+            <Feather name="camera" size={18} color={Colors.primary} />
+            <Text style={styles.quickActionSmallText}>Scan</Text>
           </TouchableOpacity>
         </View>
 
@@ -267,6 +300,17 @@ const styles = StyleSheet.create({
     justifyContent: 'center', alignItems: 'center', marginBottom: Spacing.sm,
   },
   quickActionText: { fontSize: 13, fontWeight: '600', color: Colors.textPrimary },
+  quickActionsSecondary: {
+    flexDirection: 'row', justifyContent: 'space-between',
+    marginBottom: Spacing.lg, gap: Spacing.sm,
+  },
+  quickActionBtnSmall: {
+    flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+    gap: Spacing.xs, backgroundColor: Colors.surface,
+    borderRadius: BorderRadius.pill, paddingVertical: Spacing.sm,
+    borderWidth: 1, borderColor: Colors.border,
+  },
+  quickActionSmallText: { fontSize: 13, fontWeight: '600', color: Colors.textPrimary },
   section: { marginBottom: Spacing.lg },
   sectionTitle: {
     fontSize: 12, fontWeight: '600', color: Colors.textSecondary,
