@@ -158,7 +158,8 @@ export default function LoginScreen() {
 
   const handleGoogleLogin = async () => {
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
-      const redirectUrl = window.location.origin + window.location.pathname;
+      // Use only origin for redirect URL (no pathname)
+      const redirectUrl = window.location.origin;
       window.location.href = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(redirectUrl)}`;
     } else {
       setLoading(true);

@@ -285,9 +285,13 @@ async def list_groups(request: Request):
         {"members.user_id": user["user_id"]}, {"_id": 0}
     ).to_list(100)
 
+    # Batch compute balances for all groups at once (optimized)
+    group_ids = [g["group_id"] for g in groups]
+    all_balances = await compute_batch_net_balances(group_ids)
+
     result = []
     for g in groups:
-        balances = await compute_net_balances(g["group_id"])
+        balances = all_balances.get(g["group_id"], {})
         user_balance = balances.get(user["user_id"], 0)
         g["your_balance"] = round(user_balance, 2)
         result.append(g)
@@ -499,6 +503,53 @@ async def compute_net_balances(group_id: str) -> Dict[str, float]:
 
     return net
 
+async def compute_batch_net_balances(group_ids: List[str]) -> Dict[str, Dict[str, float]]:
+    """Batch compute net balances for multiple groups. Returns group_id -> {user_id -> balance}"""
+    if not group_ids:
+        return {}
+    
+    # Batch fetch all expenses and settlements for all groups
+    expenses = await db.expenses.find({"group_id": {"$in": group_ids}}, {"_id": 0}).to_list(10000)
+    settlements = await db.settlements.find({"group_id": {"$in": group_ids}}, {"_id": 0}).to_list(10000)
+    
+    # Group expenses by group_id
+    expenses_by_group = {}
+    for exp in expenses:
+        gid = exp["group_id"]
+        if gid not in expenses_by_group:
+            expenses_by_group[gid] = []
+        expenses_by_group[gid].append(exp)
+    
+    # Group settlements by group_id
+    settlements_by_group = {}
+    for stl in settlements:
+        gid = stl["group_id"]
+        if gid not in settlements_by_group:
+            settlements_by_group[gid] = []
+        settlements_by_group[gid].append(stl)
+    
+    # Compute balances for each group
+    result = {}
+    for gid in group_ids:
+        net = {}
+        for exp in expenses_by_group.get(gid, []):
+            paid_by = exp["paid_by"]
+            for split in exp["splits"]:
+                uid = split["user_id"]
+                amt = split["amount"]
+                if uid == paid_by:
+                    continue
+                net[uid] = net.get(uid, 0) - amt
+                net[paid_by] = net.get(paid_by, 0) + amt
+        
+        for stl in settlements_by_group.get(gid, []):
+            net[stl["from_user"]] = net.get(stl["from_user"], 0) + stl["amount"]
+            net[stl["to_user"]] = net.get(stl["to_user"], 0) - stl["amount"]
+        
+        result[gid] = net
+    
+    return result
+
 def simplify_debts(net_balances: Dict[str, float]) -> List[Dict]:
     """Minimize transactions to settle all debts."""
     debtors = []
@@ -569,12 +620,16 @@ async def get_user_balance(request: Request):
         {"members.user_id": user["user_id"]}, {"_id": 0}
     ).to_list(100)
 
+    # Batch compute balances for all groups at once (optimized)
+    group_ids = [g["group_id"] for g in groups]
+    all_balances = await compute_batch_net_balances(group_ids)
+
     total_owed = 0
     total_owe = 0
     by_person = {}
 
     for g in groups:
-        net = await compute_net_balances(g["group_id"])
+        net = all_balances.get(g["group_id"], {})
         user_net = net.get(user["user_id"], 0)
         if user_net > 0:
             total_owed += user_net
@@ -753,6 +808,10 @@ async def get_friends(request: Request):
             if m["user_id"] != user["user_id"]:
                 friends_map[m["user_id"]]["shared_groups"].append(g["name"])
 
+    # Batch compute balances for all groups at once (optimized)
+    group_ids = [g["group_id"] for g in groups]
+    all_balances = await compute_batch_net_balances(group_ids)
+
     # Calculate balance with each friend
     friends_list = []
     for friend_id, friend_data in friends_map.items():
@@ -761,7 +820,7 @@ async def get_friends(request: Request):
             member_ids = [m["user_id"] for m in g["members"]]
             if friend_id not in member_ids:
                 continue
-            net = await compute_net_balances(g["group_id"])
+            net = all_balances.get(g["group_id"], {})
             simplified = simplify_debts(net)
             for t in simplified:
                 if t["from_user"] == user["user_id"] and t["to_user"] == friend_id:
