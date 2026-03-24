@@ -1,0 +1,292 @@
+import React, { useState, useCallback } from 'react';
+import {
+  View, Text, TouchableOpacity, StyleSheet, ScrollView,
+  ActivityIndicator, RefreshControl, TextInput, Alert, Modal
+} from 'react-native';
+import { useRouter, useFocusEffect } from 'expo-router';
+import { Feather } from '@expo/vector-icons';
+import { api } from '../../src/utils/api';
+import { Colors, Spacing, BorderRadius, Shadows } from '../../src/utils/colors';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Group } from '../../src/types';
+
+export default function GroupsScreen() {
+  const router = useRouter();
+  const [groups, setGroups] = useState<Group[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [showCreate, setShowCreate] = useState(false);
+  const [newGroupName, setNewGroupName] = useState('');
+  const [memberEmail, setMemberEmail] = useState('');
+  const [memberEmails, setMemberEmails] = useState<string[]>([]);
+  const [creating, setCreating] = useState(false);
+
+  const fetchGroups = useCallback(async () => {
+    try {
+      const data = await api.get('/api/groups');
+      setGroups(data);
+    } catch (e) {
+      console.error('Fetch groups error:', e);
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      fetchGroups();
+    }, [fetchGroups])
+  );
+
+  const addMember = () => {
+    const email = memberEmail.trim().toLowerCase();
+    if (!email || !email.includes('@')) {
+      Alert.alert('Error', 'Enter a valid email');
+      return;
+    }
+    if (memberEmails.includes(email)) {
+      Alert.alert('Error', 'Already added');
+      return;
+    }
+    setMemberEmails([...memberEmails, email]);
+    setMemberEmail('');
+  };
+
+  const createGroup = async () => {
+    if (!newGroupName.trim()) {
+      Alert.alert('Error', 'Enter a group name');
+      return;
+    }
+    setCreating(true);
+    try {
+      await api.post('/api/groups', { name: newGroupName, member_emails: memberEmails });
+      setShowCreate(false);
+      setNewGroupName('');
+      setMemberEmails([]);
+      fetchGroups();
+    } catch (e) {
+      Alert.alert('Error', 'Failed to create group');
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const formatBalance = (amount: number) => {
+    if (amount > 0) return `+$${amount.toFixed(2)}`;
+    if (amount < 0) return `-$${Math.abs(amount).toFixed(2)}`;
+    return 'Settled';
+  };
+
+  if (loading) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color={Colors.primary} />
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  return (
+    <SafeAreaView style={styles.container} edges={['top']}>
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); fetchGroups(); }} tintColor={Colors.primary} />}
+      >
+        <View style={styles.header}>
+          <Text style={styles.title}>Groups</Text>
+          <TouchableOpacity
+            testID="create-group-btn"
+            style={styles.addBtn}
+            onPress={() => setShowCreate(true)}
+            activeOpacity={0.7}
+          >
+            <Feather name="plus" size={22} color={Colors.textInverse} />
+          </TouchableOpacity>
+        </View>
+
+        {groups.length === 0 ? (
+          <View style={styles.emptyState}>
+            <Feather name="users" size={48} color={Colors.border} />
+            <Text style={styles.emptyText}>No groups yet</Text>
+            <Text style={styles.emptySubtext}>Create a group to start splitting expenses</Text>
+            <TouchableOpacity
+              testID="empty-create-group-btn"
+              style={styles.emptyBtn}
+              onPress={() => setShowCreate(true)}
+              activeOpacity={0.7}
+            >
+              <Text style={styles.emptyBtnText}>Create Group</Text>
+            </TouchableOpacity>
+          </View>
+        ) : (
+          groups.map((group) => (
+            <TouchableOpacity
+              key={group.group_id}
+              testID={`group-card-${group.group_id}`}
+              style={styles.groupCard}
+              onPress={() => router.push(`/group/${group.group_id}`)}
+              activeOpacity={0.7}
+            >
+              <View style={styles.groupIcon}>
+                <Text style={styles.groupIconText}>
+                  {group.name.charAt(0).toUpperCase()}
+                </Text>
+              </View>
+              <View style={styles.groupInfo}>
+                <Text style={styles.groupName}>{group.name}</Text>
+                <Text style={styles.groupMembers}>
+                  {group.members.length} member{group.members.length !== 1 ? 's' : ''}
+                </Text>
+              </View>
+              <Text style={[
+                styles.groupBalance,
+                {
+                  color: (group.your_balance || 0) > 0 ? Colors.success :
+                    (group.your_balance || 0) < 0 ? Colors.danger : Colors.secondary
+                }
+              ]}>
+                {formatBalance(group.your_balance || 0)}
+              </Text>
+            </TouchableOpacity>
+          ))
+        )}
+      </ScrollView>
+
+      {/* Create Group Modal */}
+      <Modal visible={showCreate} animationType="slide" presentationStyle="pageSheet">
+        <SafeAreaView style={styles.modalContainer}>
+          <View style={styles.modalHeader}>
+            <TouchableOpacity testID="cancel-create-group" onPress={() => setShowCreate(false)}>
+              <Text style={styles.modalCancel}>Cancel</Text>
+            </TouchableOpacity>
+            <Text style={styles.modalTitle}>New Group</Text>
+            <TouchableOpacity testID="save-group-btn" onPress={createGroup} disabled={creating}>
+              {creating ? (
+                <ActivityIndicator size="small" color={Colors.success} />
+              ) : (
+                <Text style={styles.modalSave}>Create</Text>
+              )}
+            </TouchableOpacity>
+          </View>
+
+          <ScrollView style={styles.modalBody}>
+            <Text style={styles.fieldLabel}>GROUP NAME</Text>
+            <TextInput
+              testID="group-name-input"
+              style={styles.textInput}
+              placeholder="e.g., Trip to Paris"
+              placeholderTextColor={Colors.secondary}
+              value={newGroupName}
+              onChangeText={setNewGroupName}
+            />
+
+            <Text style={[styles.fieldLabel, { marginTop: Spacing.lg }]}>ADD MEMBERS</Text>
+            <View style={styles.memberInputRow}>
+              <TextInput
+                testID="member-email-input"
+                style={[styles.textInput, { flex: 1 }]}
+                placeholder="Enter email"
+                placeholderTextColor={Colors.secondary}
+                value={memberEmail}
+                onChangeText={setMemberEmail}
+                keyboardType="email-address"
+                autoCapitalize="none"
+              />
+              <TouchableOpacity
+                testID="add-member-btn"
+                style={styles.addMemberBtn}
+                onPress={addMember}
+                activeOpacity={0.7}
+              >
+                <Feather name="plus" size={20} color={Colors.textInverse} />
+              </TouchableOpacity>
+            </View>
+
+            {memberEmails.map((email, idx) => (
+              <View key={idx} style={styles.memberChip}>
+                <Text style={styles.memberChipText}>{email}</Text>
+                <TouchableOpacity
+                  testID={`remove-member-${idx}`}
+                  onPress={() => setMemberEmails(memberEmails.filter((_, i) => i !== idx))}
+                >
+                  <Feather name="x" size={16} color={Colors.secondary} />
+                </TouchableOpacity>
+              </View>
+            ))}
+          </ScrollView>
+        </SafeAreaView>
+      </Modal>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: Colors.background },
+  loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
+  scrollContent: { paddingHorizontal: Spacing.lg, paddingBottom: 100 },
+  header: {
+    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+    paddingTop: Spacing.md, paddingBottom: Spacing.lg,
+  },
+  title: { fontSize: 32, fontWeight: '800', color: Colors.textPrimary, letterSpacing: -1 },
+  addBtn: {
+    width: 44, height: 44, borderRadius: 22,
+    backgroundColor: Colors.primary, justifyContent: 'center', alignItems: 'center',
+  },
+  emptyState: { alignItems: 'center', paddingVertical: Spacing.xxl },
+  emptyText: { fontSize: 18, fontWeight: '600', color: Colors.textPrimary, marginTop: Spacing.md },
+  emptySubtext: { fontSize: 14, color: Colors.textSecondary, marginTop: Spacing.xs, textAlign: 'center' },
+  emptyBtn: {
+    backgroundColor: Colors.primary, borderRadius: BorderRadius.pill,
+    paddingHorizontal: Spacing.lg, paddingVertical: Spacing.md, marginTop: Spacing.lg,
+  },
+  emptyBtnText: { color: Colors.textInverse, fontSize: 15, fontWeight: '600' },
+  groupCard: {
+    flexDirection: 'row', alignItems: 'center',
+    backgroundColor: Colors.surface, borderRadius: BorderRadius.md,
+    padding: Spacing.md, marginBottom: Spacing.sm, ...Shadows.sm,
+  },
+  groupIcon: {
+    width: 48, height: 48, borderRadius: BorderRadius.sm,
+    backgroundColor: Colors.surfaceSecondary, justifyContent: 'center', alignItems: 'center',
+    marginRight: Spacing.md,
+  },
+  groupIconText: { fontSize: 20, fontWeight: '700', color: Colors.textPrimary },
+  groupInfo: { flex: 1 },
+  groupName: { fontSize: 17, fontWeight: '600', color: Colors.textPrimary },
+  groupMembers: { fontSize: 14, color: Colors.textSecondary, marginTop: 2 },
+  groupBalance: { fontSize: 17, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  modalContainer: { flex: 1, backgroundColor: Colors.background },
+  modalHeader: {
+    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+    paddingHorizontal: Spacing.lg, paddingVertical: Spacing.md,
+    borderBottomWidth: 1, borderBottomColor: Colors.border,
+  },
+  modalCancel: { fontSize: 16, color: Colors.secondary },
+  modalTitle: { fontSize: 18, fontWeight: '700', color: Colors.textPrimary },
+  modalSave: { fontSize: 16, fontWeight: '700', color: Colors.success },
+  modalBody: { paddingHorizontal: Spacing.lg, paddingTop: Spacing.lg },
+  fieldLabel: {
+    fontSize: 12, fontWeight: '600', color: Colors.textSecondary,
+    letterSpacing: 1, marginBottom: Spacing.sm,
+  },
+  textInput: {
+    backgroundColor: Colors.surface, borderRadius: BorderRadius.md,
+    borderWidth: 1, borderColor: Colors.border, minHeight: 56,
+    paddingHorizontal: Spacing.md, fontSize: 16, color: Colors.textPrimary,
+  },
+  memberInputRow: { flexDirection: 'row', gap: Spacing.sm },
+  addMemberBtn: {
+    width: 56, height: 56, borderRadius: BorderRadius.md,
+    backgroundColor: Colors.primary, justifyContent: 'center', alignItems: 'center',
+  },
+  memberChip: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    backgroundColor: Colors.surface, borderRadius: BorderRadius.sm,
+    padding: Spacing.md, marginTop: Spacing.sm,
+    borderWidth: 1, borderColor: Colors.border,
+  },
+  memberChipText: { fontSize: 15, color: Colors.textPrimary },
+});

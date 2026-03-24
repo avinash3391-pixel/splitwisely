@@ -1,0 +1,247 @@
+import React, { useState } from 'react';
+import {
+  View, Text, TouchableOpacity, StyleSheet, ScrollView,
+  TextInput, Alert, ActivityIndicator
+} from 'react-native';
+import { useRouter } from 'expo-router';
+import { Feather } from '@expo/vector-icons';
+import { useAuth } from '../../src/context/AuthContext';
+import { api } from '../../src/utils/api';
+import { Colors, Spacing, BorderRadius, Shadows } from '../../src/utils/colors';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+const CURRENCIES = [
+  { code: 'USD', symbol: '$' }, { code: 'EUR', symbol: '€' },
+  { code: 'GBP', symbol: '£' }, { code: 'INR', symbol: '₹' },
+  { code: 'JPY', symbol: '¥' }, { code: 'CAD', symbol: 'C$' },
+  { code: 'AUD', symbol: 'A$' },
+];
+
+export default function ProfileScreen() {
+  const { user, logout, refreshUser } = useAuth();
+  const router = useRouter();
+  const [editing, setEditing] = useState(false);
+  const [name, setName] = useState(user?.name || '');
+  const [currency, setCurrency] = useState(user?.default_currency || 'USD');
+  const [saving, setSaving] = useState(false);
+
+  const handleSave = async () => {
+    setSaving(true);
+    try {
+      await api.put('/api/users/profile', { name, default_currency: currency });
+      await refreshUser();
+      setEditing(false);
+      Alert.alert('Success', 'Profile updated');
+    } catch (e) {
+      Alert.alert('Error', 'Failed to update profile');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleLogout = () => {
+    Alert.alert('Logout', 'Are you sure you want to sign out?', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Sign Out',
+        style: 'destructive',
+        onPress: async () => {
+          await logout();
+          router.replace('/');
+        },
+      },
+    ]);
+  };
+
+  return (
+    <SafeAreaView style={styles.container} edges={['top']}>
+      <ScrollView contentContainerStyle={styles.scrollContent}>
+        <Text style={styles.title}>Profile</Text>
+
+        {/* Avatar */}
+        <View style={styles.avatarSection}>
+          <View style={styles.avatar}>
+            <Text style={styles.avatarText}>
+              {(user?.name || 'U').charAt(0).toUpperCase()}
+            </Text>
+          </View>
+          <Text style={styles.userName}>{user?.name}</Text>
+          <Text style={styles.userEmail}>{user?.email}</Text>
+        </View>
+
+        {/* Settings */}
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>SETTINGS</Text>
+
+          <View style={styles.settingCard}>
+            <View style={styles.settingRow}>
+              <Feather name="user" size={20} color={Colors.secondary} />
+              <Text style={styles.settingLabel}>Display Name</Text>
+            </View>
+            {editing ? (
+              <TextInput
+                testID="edit-name-input"
+                style={styles.settingInput}
+                value={name}
+                onChangeText={setName}
+                placeholder="Your name"
+                placeholderTextColor={Colors.secondary}
+              />
+            ) : (
+              <Text style={styles.settingValue}>{user?.name}</Text>
+            )}
+          </View>
+
+          <View style={styles.settingCard}>
+            <View style={styles.settingRow}>
+              <Feather name="dollar-sign" size={20} color={Colors.secondary} />
+              <Text style={styles.settingLabel}>Default Currency</Text>
+            </View>
+            {editing ? (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.currencyRow}>
+                {CURRENCIES.map((c) => (
+                  <TouchableOpacity
+                    key={c.code}
+                    testID={`currency-${c.code}`}
+                    style={[
+                      styles.currencyChip,
+                      currency === c.code && styles.currencyChipActive,
+                    ]}
+                    onPress={() => setCurrency(c.code)}
+                    activeOpacity={0.7}
+                  >
+                    <Text style={[
+                      styles.currencyChipText,
+                      currency === c.code && styles.currencyChipTextActive,
+                    ]}>
+                      {c.symbol} {c.code}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            ) : (
+              <Text style={styles.settingValue}>{user?.default_currency || 'USD'}</Text>
+            )}
+          </View>
+        </View>
+
+        {/* Actions */}
+        {editing ? (
+          <View style={styles.editActions}>
+            <TouchableOpacity
+              testID="cancel-edit-btn"
+              style={styles.secondaryBtn}
+              onPress={() => { setEditing(false); setName(user?.name || ''); setCurrency(user?.default_currency || 'USD'); }}
+              activeOpacity={0.7}
+            >
+              <Text style={styles.secondaryBtnText}>Cancel</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              testID="save-profile-btn"
+              style={styles.primaryBtn}
+              onPress={handleSave}
+              disabled={saving}
+              activeOpacity={0.7}
+            >
+              {saving ? (
+                <ActivityIndicator color={Colors.textInverse} />
+              ) : (
+                <Text style={styles.primaryBtnText}>Save Changes</Text>
+              )}
+            </TouchableOpacity>
+          </View>
+        ) : (
+          <TouchableOpacity
+            testID="edit-profile-btn"
+            style={styles.editBtn}
+            onPress={() => setEditing(true)}
+            activeOpacity={0.7}
+          >
+            <Feather name="edit-2" size={18} color={Colors.primary} />
+            <Text style={styles.editBtnText}>Edit Profile</Text>
+          </TouchableOpacity>
+        )}
+
+        <TouchableOpacity
+          testID="logout-btn"
+          style={styles.logoutBtn}
+          onPress={handleLogout}
+          activeOpacity={0.7}
+        >
+          <Feather name="log-out" size={20} color={Colors.danger} />
+          <Text style={styles.logoutText}>Sign Out</Text>
+        </TouchableOpacity>
+
+        <Text style={styles.version}>Splitwisely v1.0.0</Text>
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: Colors.background },
+  scrollContent: { paddingHorizontal: Spacing.lg, paddingBottom: 100 },
+  title: {
+    fontSize: 32, fontWeight: '800', color: Colors.textPrimary,
+    letterSpacing: -1, paddingTop: Spacing.md, paddingBottom: Spacing.lg,
+  },
+  avatarSection: { alignItems: 'center', marginBottom: Spacing.xl },
+  avatar: {
+    width: 80, height: 80, borderRadius: 40,
+    backgroundColor: Colors.primary, justifyContent: 'center', alignItems: 'center',
+    marginBottom: Spacing.md,
+  },
+  avatarText: { fontSize: 32, fontWeight: '800', color: Colors.textInverse },
+  userName: { fontSize: 22, fontWeight: '700', color: Colors.textPrimary },
+  userEmail: { fontSize: 15, color: Colors.textSecondary, marginTop: Spacing.xs },
+  section: { marginBottom: Spacing.lg },
+  sectionTitle: {
+    fontSize: 12, fontWeight: '600', color: Colors.textSecondary,
+    letterSpacing: 1, marginBottom: Spacing.md,
+  },
+  settingCard: {
+    backgroundColor: Colors.surface, borderRadius: BorderRadius.md,
+    padding: Spacing.md, marginBottom: Spacing.sm, ...Shadows.sm,
+  },
+  settingRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, marginBottom: Spacing.sm },
+  settingLabel: { fontSize: 14, fontWeight: '600', color: Colors.textSecondary },
+  settingValue: { fontSize: 16, fontWeight: '500', color: Colors.textPrimary, paddingLeft: 28 },
+  settingInput: {
+    backgroundColor: Colors.background, borderRadius: BorderRadius.sm,
+    padding: Spacing.md, fontSize: 16, color: Colors.textPrimary,
+    borderWidth: 1, borderColor: Colors.border,
+  },
+  currencyRow: { marginTop: Spacing.xs },
+  currencyChip: {
+    paddingHorizontal: Spacing.md, paddingVertical: Spacing.sm,
+    borderRadius: BorderRadius.pill, borderWidth: 1, borderColor: Colors.border,
+    marginRight: Spacing.sm, backgroundColor: Colors.surface,
+  },
+  currencyChipActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },
+  currencyChipText: { fontSize: 14, fontWeight: '600', color: Colors.textPrimary },
+  currencyChipTextActive: { color: Colors.textInverse },
+  editActions: { flexDirection: 'row', gap: Spacing.sm, marginBottom: Spacing.lg },
+  secondaryBtn: {
+    flex: 1, borderRadius: BorderRadius.pill, minHeight: 52,
+    justifyContent: 'center', alignItems: 'center',
+    borderWidth: 1, borderColor: Colors.border, backgroundColor: Colors.surface,
+  },
+  secondaryBtnText: { fontSize: 16, fontWeight: '600', color: Colors.textPrimary },
+  primaryBtn: {
+    flex: 1, backgroundColor: Colors.primary, borderRadius: BorderRadius.pill,
+    minHeight: 52, justifyContent: 'center', alignItems: 'center',
+  },
+  primaryBtnText: { color: Colors.textInverse, fontSize: 16, fontWeight: '600' },
+  editBtn: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+    gap: Spacing.sm, backgroundColor: Colors.surface, borderRadius: BorderRadius.pill,
+    minHeight: 52, borderWidth: 1, borderColor: Colors.border, marginBottom: Spacing.lg,
+  },
+  editBtnText: { fontSize: 16, fontWeight: '600', color: Colors.textPrimary },
+  logoutBtn: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+    gap: Spacing.sm, paddingVertical: Spacing.md, marginTop: Spacing.md,
+  },
+  logoutText: { fontSize: 16, fontWeight: '600', color: Colors.danger },
+  version: { textAlign: 'center', fontSize: 13, color: Colors.textSecondary, marginTop: Spacing.xl },
+});

@@ -1,58 +1,701 @@
-from fastapi import FastAPI, APIRouter
+from fastapi import FastAPI, APIRouter, HTTPException, Request, Response
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 import os
 import logging
+import uuid
+import httpx
+import json
 from pathlib import Path
 from pydantic import BaseModel, Field
-from typing import List
-import uuid
-from datetime import datetime
-
+from typing import List, Optional, Dict
+from datetime import datetime, timezone, timedelta
+import bcrypt
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
 
-# MongoDB connection
-mongo_url = os.environ['MONGO_URL']
+mongo_url = os.environ.get('MONGO_URL', 'mongodb://localhost:27017')
 client = AsyncIOMotorClient(mongo_url)
-db = client[os.environ['DB_NAME']]
+db = client[os.environ.get('DB_NAME', 'test_database')]
 
-# Create the main app without a prefix
+JWT_SECRET = os.environ.get('JWT_SECRET', '')
+EMERGENT_LLM_KEY = os.environ.get('EMERGENT_LLM_KEY', '')
+
 app = FastAPI()
-
-# Create a router with the /api prefix
 api_router = APIRouter(prefix="/api")
 
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+logger = logging.getLogger(__name__)
 
-# Define Models
-class StatusCheck(BaseModel):
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    client_name: str
-    timestamp: datetime = Field(default_factory=datetime.utcnow)
+# ─── MODELS ───────────────────────────────────────────────
+class UserCreate(BaseModel):
+    name: str
+    email: str
+    password: str
 
-class StatusCheckCreate(BaseModel):
-    client_name: str
+class UserLogin(BaseModel):
+    email: str
+    password: str
 
-# Add your routes to the router instead of directly to app
+class GroupCreate(BaseModel):
+    name: str
+    member_emails: List[str] = []
+
+class ExpenseCreate(BaseModel):
+    group_id: str
+    description: str
+    amount: float
+    currency: str = "USD"
+    category: str = "General"
+    paid_by: str
+    split_type: str = "equal"
+    splits: List[Dict] = []
+    notes: str = ""
+
+class SettlementCreate(BaseModel):
+    group_id: str
+    from_user: str
+    to_user: str
+    amount: float
+    currency: str = "USD"
+
+# ─── CATEGORIES & CURRENCIES ─────────────────────────────
+CATEGORIES = [
+    "Food & Drink", "Groceries", "Transportation", "Entertainment",
+    "Shopping", "Utilities", "Rent", "Travel", "Healthcare",
+    "Education", "Personal", "Sports", "Gifts", "Business", "Others"
+]
+
+CURRENCIES = [
+    {"code": "USD", "symbol": "$", "name": "US Dollar"},
+    {"code": "EUR", "symbol": "€", "name": "Euro"},
+    {"code": "GBP", "symbol": "£", "name": "British Pound"},
+    {"code": "INR", "symbol": "₹", "name": "Indian Rupee"},
+    {"code": "JPY", "symbol": "¥", "name": "Japanese Yen"},
+    {"code": "CAD", "symbol": "C$", "name": "Canadian Dollar"},
+    {"code": "AUD", "symbol": "A$", "name": "Australian Dollar"},
+    {"code": "CHF", "symbol": "Fr", "name": "Swiss Franc"},
+    {"code": "CNY", "symbol": "¥", "name": "Chinese Yuan"},
+    {"code": "SGD", "symbol": "S$", "name": "Singapore Dollar"},
+    {"code": "AED", "symbol": "د.إ", "name": "UAE Dirham"},
+    {"code": "BRL", "symbol": "R$", "name": "Brazilian Real"},
+    {"code": "MXN", "symbol": "Mex$", "name": "Mexican Peso"},
+    {"code": "KRW", "symbol": "₩", "name": "South Korean Won"},
+    {"code": "THB", "symbol": "฿", "name": "Thai Baht"},
+]
+
+# ─── AUTH HELPER ──────────────────────────────────────────
+async def get_current_user(request: Request) -> dict:
+    token = None
+    auth_header = request.headers.get("Authorization")
+    if auth_header and auth_header.startswith("Bearer "):
+        token = auth_header[7:]
+    if not token:
+        token = request.cookies.get("session_token")
+    if not token:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+
+    session = await db.user_sessions.find_one({"session_token": token}, {"_id": 0})
+    if not session:
+        raise HTTPException(status_code=401, detail="Invalid session")
+
+    expires_at = session["expires_at"]
+    if isinstance(expires_at, str):
+        expires_at = datetime.fromisoformat(expires_at)
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if expires_at < datetime.now(timezone.utc):
+        raise HTTPException(status_code=401, detail="Session expired")
+
+    user = await db.users.find_one({"user_id": session["user_id"]}, {"_id": 0})
+    if not user:
+        raise HTTPException(status_code=401, detail="User not found")
+    return user
+
+async def create_session(user_id: str, response: Response) -> str:
+    session_token = f"st_{uuid.uuid4().hex}"
+    await db.user_sessions.insert_one({
+        "session_token": session_token,
+        "user_id": user_id,
+        "expires_at": datetime.now(timezone.utc) + timedelta(days=7),
+        "created_at": datetime.now(timezone.utc)
+    })
+    response.set_cookie("session_token", session_token, path="/", secure=True, samesite="none", httponly=True, max_age=7*24*3600)
+    return session_token
+
+# ─── AUTH ROUTES ──────────────────────────────────────────
+@api_router.post("/auth/signup")
+async def signup(data: UserCreate, response: Response):
+    existing = await db.users.find_one({"email": data.email.lower()}, {"_id": 0})
+    if existing and existing.get("password_hash"):
+        raise HTTPException(status_code=400, detail="Email already registered")
+
+    password_hash = bcrypt.hashpw(data.password.encode(), bcrypt.gensalt()).decode()
+    user_id = f"user_{uuid.uuid4().hex[:12]}"
+
+    if existing:
+        user_id = existing["user_id"]
+        await db.users.update_one(
+            {"email": data.email.lower()},
+            {"$set": {"name": data.name, "password_hash": password_hash}}
+        )
+    else:
+        await db.users.insert_one({
+            "user_id": user_id,
+            "email": data.email.lower(),
+            "name": data.name,
+            "password_hash": password_hash,
+            "picture": "",
+            "default_currency": "USD",
+            "created_at": datetime.now(timezone.utc)
+        })
+
+    token = await create_session(user_id, response)
+    return {"user_id": user_id, "email": data.email.lower(), "name": data.name, "token": token}
+
+@api_router.post("/auth/login")
+async def login(data: UserLogin, response: Response):
+    user = await db.users.find_one({"email": data.email.lower()}, {"_id": 0})
+    if not user or not user.get("password_hash"):
+        raise HTTPException(status_code=401, detail="Invalid credentials")
+    if not bcrypt.checkpw(data.password.encode(), user["password_hash"].encode()):
+        raise HTTPException(status_code=401, detail="Invalid credentials")
+
+    token = await create_session(user["user_id"], response)
+    return {"user_id": user["user_id"], "email": user["email"], "name": user["name"], "token": token}
+
+@api_router.post("/auth/google-session")
+async def google_session(request: Request, response: Response):
+    body = await request.json()
+    session_id = body.get("session_id")
+    if not session_id:
+        raise HTTPException(status_code=400, detail="session_id required")
+
+    async with httpx.AsyncClient() as http_client:
+        resp = await http_client.get(
+            "https://demobackend.emergentagent.com/auth/v1/env/oauth/session-data",
+            headers={"X-Session-ID": session_id}
+        )
+        if resp.status_code != 200:
+            raise HTTPException(status_code=401, detail="Invalid session_id")
+        auth_data = resp.json()
+
+    email = auth_data["email"].lower()
+    name = auth_data.get("name", "")
+    picture = auth_data.get("picture", "")
+
+    existing = await db.users.find_one({"email": email}, {"_id": 0})
+    if existing:
+        user_id = existing["user_id"]
+        await db.users.update_one({"email": email}, {"$set": {"name": name, "picture": picture}})
+    else:
+        user_id = f"user_{uuid.uuid4().hex[:12]}"
+        await db.users.insert_one({
+            "user_id": user_id, "email": email, "name": name,
+            "picture": picture, "password_hash": "", "default_currency": "USD",
+            "created_at": datetime.now(timezone.utc)
+        })
+
+    token = await create_session(user_id, response)
+    return {"user_id": user_id, "email": email, "name": name, "token": token, "picture": picture}
+
+@api_router.get("/auth/me")
+async def get_me(request: Request):
+    user = await get_current_user(request)
+    return {k: v for k, v in user.items() if k != "password_hash"}
+
+@api_router.post("/auth/logout")
+async def logout(request: Request, response: Response):
+    token = None
+    auth_header = request.headers.get("Authorization")
+    if auth_header and auth_header.startswith("Bearer "):
+        token = auth_header[7:]
+    if not token:
+        token = request.cookies.get("session_token")
+    if token:
+        await db.user_sessions.delete_one({"session_token": token})
+    response.delete_cookie("session_token", path="/")
+    return {"message": "Logged out"}
+
+# ─── USER ROUTES ──────────────────────────────────────────
+@api_router.get("/users/search")
+async def search_users(q: str, request: Request):
+    await get_current_user(request)
+    users = await db.users.find(
+        {"email": {"$regex": q, "$options": "i"}},
+        {"_id": 0, "password_hash": 0}
+    ).to_list(10)
+    return users
+
+@api_router.put("/users/profile")
+async def update_profile(request: Request):
+    user = await get_current_user(request)
+    body = await request.json()
+    update = {}
+    if "name" in body:
+        update["name"] = body["name"]
+    if "default_currency" in body:
+        update["default_currency"] = body["default_currency"]
+    if update:
+        await db.users.update_one({"user_id": user["user_id"]}, {"$set": update})
+    updated = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "password_hash": 0})
+    return updated
+
+# ─── GROUP ROUTES ─────────────────────────────────────────
+@api_router.post("/groups")
+async def create_group(data: GroupCreate, request: Request):
+    user = await get_current_user(request)
+    group_id = f"grp_{uuid.uuid4().hex[:12]}"
+
+    members = [{"user_id": user["user_id"], "email": user["email"], "name": user["name"]}]
+    for email in data.member_emails:
+        email = email.lower().strip()
+        if email == user["email"]:
+            continue
+        member = await db.users.find_one({"email": email}, {"_id": 0, "password_hash": 0})
+        if member:
+            members.append({"user_id": member["user_id"], "email": member["email"], "name": member["name"]})
+        else:
+            stub_id = f"user_{uuid.uuid4().hex[:12]}"
+            await db.users.insert_one({
+                "user_id": stub_id, "email": email, "name": email.split("@")[0],
+                "password_hash": "", "picture": "", "default_currency": "USD",
+                "created_at": datetime.now(timezone.utc)
+            })
+            members.append({"user_id": stub_id, "email": email, "name": email.split("@")[0]})
+
+    group = {
+        "group_id": group_id, "name": data.name, "members": members,
+        "created_by": user["user_id"],
+        "created_at": datetime.now(timezone.utc),
+        "updated_at": datetime.now(timezone.utc)
+    }
+    await db.groups.insert_one(group)
+
+    await add_activity("group_created", group_id, f"{user['name']} created group '{data.name}'", user["user_id"], user["name"])
+
+    return await get_group_response(group_id)
+
+@api_router.get("/groups")
+async def list_groups(request: Request):
+    user = await get_current_user(request)
+    groups = await db.groups.find(
+        {"members.user_id": user["user_id"]}, {"_id": 0}
+    ).to_list(100)
+
+    result = []
+    for g in groups:
+        balances = await compute_net_balances(g["group_id"])
+        user_balance = balances.get(user["user_id"], 0)
+        g["your_balance"] = round(user_balance, 2)
+        result.append(g)
+    return result
+
+@api_router.get("/groups/{group_id}")
+async def get_group(group_id: str, request: Request):
+    user = await get_current_user(request)
+    return await get_group_response(group_id)
+
+@api_router.post("/groups/{group_id}/members")
+async def add_group_member(group_id: str, request: Request):
+    user = await get_current_user(request)
+    body = await request.json()
+    email = body.get("email", "").lower().strip()
+    if not email:
+        raise HTTPException(status_code=400, detail="Email required")
+
+    group = await db.groups.find_one({"group_id": group_id}, {"_id": 0})
+    if not group:
+        raise HTTPException(status_code=404, detail="Group not found")
+
+    if any(m["email"] == email for m in group["members"]):
+        raise HTTPException(status_code=400, detail="Already a member")
+
+    member = await db.users.find_one({"email": email}, {"_id": 0, "password_hash": 0})
+    if not member:
+        stub_id = f"user_{uuid.uuid4().hex[:12]}"
+        await db.users.insert_one({
+            "user_id": stub_id, "email": email, "name": email.split("@")[0],
+            "password_hash": "", "picture": "", "default_currency": "USD",
+            "created_at": datetime.now(timezone.utc)
+        })
+        member = {"user_id": stub_id, "email": email, "name": email.split("@")[0]}
+
+    new_member = {"user_id": member["user_id"], "email": member["email"], "name": member["name"]}
+    await db.groups.update_one({"group_id": group_id}, {"$push": {"members": new_member}})
+
+    await add_activity("member_added", group_id, f"{user['name']} added {member['name']}", user["user_id"], user["name"])
+
+    return await get_group_response(group_id)
+
+@api_router.delete("/groups/{group_id}")
+async def delete_group(group_id: str, request: Request):
+    await get_current_user(request)
+    await db.groups.delete_one({"group_id": group_id})
+    await db.expenses.delete_many({"group_id": group_id})
+    await db.settlements.delete_many({"group_id": group_id})
+    await db.activities.delete_many({"group_id": group_id})
+    return {"message": "Group deleted"}
+
+# ─── EXPENSE ROUTES ───────────────────────────────────────
+@api_router.post("/expenses")
+async def create_expense(data: ExpenseCreate, request: Request):
+    user = await get_current_user(request)
+    group = await db.groups.find_one({"group_id": data.group_id}, {"_id": 0})
+    if not group:
+        raise HTTPException(status_code=404, detail="Group not found")
+
+    expense_id = f"exp_{uuid.uuid4().hex[:12]}"
+    member_ids = [m["user_id"] for m in group["members"]]
+
+    # Calculate splits based on type
+    splits = []
+    if data.split_type == "equal":
+        share = round(data.amount / len(member_ids), 2)
+        remainder = round(data.amount - share * len(member_ids), 2)
+        for i, mid in enumerate(member_ids):
+            amt = share + (remainder if i == 0 else 0)
+            splits.append({"user_id": mid, "amount": round(amt, 2)})
+    elif data.split_type == "percentage":
+        for s in data.splits:
+            amt = round(data.amount * s.get("percentage", 0) / 100, 2)
+            splits.append({"user_id": s["user_id"], "amount": amt, "percentage": s.get("percentage", 0)})
+    elif data.split_type == "shares":
+        total_shares = sum(s.get("shares", 1) for s in data.splits)
+        for s in data.splits:
+            amt = round(data.amount * s.get("shares", 1) / total_shares, 2)
+            splits.append({"user_id": s["user_id"], "amount": amt, "shares": s.get("shares", 1)})
+    elif data.split_type == "exact":
+        for s in data.splits:
+            splits.append({"user_id": s["user_id"], "amount": round(s.get("amount", 0), 2)})
+    else:
+        raise HTTPException(status_code=400, detail="Invalid split_type")
+
+    expense = {
+        "expense_id": expense_id, "group_id": data.group_id,
+        "description": data.description, "amount": data.amount,
+        "currency": data.currency, "category": data.category,
+        "paid_by": data.paid_by, "split_type": data.split_type,
+        "splits": splits, "notes": data.notes,
+        "created_by": user["user_id"],
+        "created_at": datetime.now(timezone.utc)
+    }
+    await db.expenses.insert_one(expense)
+
+    payer_name = next((m["name"] for m in group["members"] if m["user_id"] == data.paid_by), "Someone")
+    await add_activity(
+        "expense_added", data.group_id,
+        f"{payer_name} paid {data.currency} {data.amount:.2f} for '{data.description}'",
+        user["user_id"], user["name"]
+    )
+
+    return {k: v for k, v in expense.items() if k != "_id"}
+
+@api_router.get("/expenses")
+async def list_expenses(group_id: str, request: Request):
+    await get_current_user(request)
+    expenses = await db.expenses.find(
+        {"group_id": group_id}, {"_id": 0}
+    ).sort("created_at", -1).to_list(500)
+    return expenses
+
+@api_router.delete("/expenses/{expense_id}")
+async def delete_expense(expense_id: str, request: Request):
+    user = await get_current_user(request)
+    expense = await db.expenses.find_one({"expense_id": expense_id}, {"_id": 0})
+    if not expense:
+        raise HTTPException(status_code=404, detail="Expense not found")
+    await db.expenses.delete_one({"expense_id": expense_id})
+
+    await add_activity(
+        "expense_deleted", expense["group_id"],
+        f"{user['name']} deleted expense '{expense['description']}'",
+        user["user_id"], user["name"]
+    )
+    return {"message": "Expense deleted"}
+
+# ─── SETTLEMENT ROUTES ────────────────────────────────────
+@api_router.post("/settlements")
+async def create_settlement(data: SettlementCreate, request: Request):
+    user = await get_current_user(request)
+    settlement_id = f"stl_{uuid.uuid4().hex[:12]}"
+
+    settlement = {
+        "settlement_id": settlement_id, "group_id": data.group_id,
+        "from_user": data.from_user, "to_user": data.to_user,
+        "amount": data.amount, "currency": data.currency,
+        "created_by": user["user_id"],
+        "created_at": datetime.now(timezone.utc)
+    }
+    await db.settlements.insert_one(settlement)
+
+    group = await db.groups.find_one({"group_id": data.group_id}, {"_id": 0})
+    from_name = next((m["name"] for m in group["members"] if m["user_id"] == data.from_user), "Someone")
+    to_name = next((m["name"] for m in group["members"] if m["user_id"] == data.to_user), "Someone")
+
+    await add_activity(
+        "settlement", data.group_id,
+        f"{from_name} paid {to_name} {data.currency} {data.amount:.2f}",
+        user["user_id"], user["name"]
+    )
+
+    return {k: v for k, v in settlement.items() if k != "_id"}
+
+@api_router.get("/settlements")
+async def list_settlements(group_id: str, request: Request):
+    await get_current_user(request)  # auth check
+    settlements = await db.settlements.find(
+        {"group_id": group_id}, {"_id": 0}
+    ).sort("created_at", -1).to_list(500)
+    return settlements
+
+# ─── ACTIVITY ROUTES ──────────────────────────────────────
+async def add_activity(activity_type: str, group_id: str, description: str, user_id: str, user_name: str):
+    await db.activities.insert_one({
+        "activity_id": f"act_{uuid.uuid4().hex[:12]}",
+        "type": activity_type, "group_id": group_id,
+        "description": description,
+        "created_by": user_id, "created_by_name": user_name,
+        "created_at": datetime.now(timezone.utc)
+    })
+
+@api_router.get("/activities")
+async def list_activities(request: Request, group_id: Optional[str] = None):
+    user = await get_current_user(request)
+    if group_id:
+        query = {"group_id": group_id}
+    else:
+        groups = await db.groups.find(
+            {"members.user_id": user["user_id"]}, {"group_id": 1, "_id": 0}
+        ).to_list(100)
+        group_ids = [g["group_id"] for g in groups]
+        query = {"group_id": {"$in": group_ids}}
+
+    activities = await db.activities.find(query, {"_id": 0}).sort("created_at", -1).to_list(200)
+    return activities
+
+# ─── BALANCE & DEBT SIMPLIFICATION ───────────────────────
+async def compute_net_balances(group_id: str) -> Dict[str, float]:
+    """Returns user_id -> net_balance (positive = owed to them, negative = they owe)"""
+    expenses = await db.expenses.find({"group_id": group_id}, {"_id": 0}).to_list(1000)
+    settlements = await db.settlements.find({"group_id": group_id}, {"_id": 0}).to_list(1000)
+
+    net = {}
+    for exp in expenses:
+        paid_by = exp["paid_by"]
+        for split in exp["splits"]:
+            uid = split["user_id"]
+            amt = split["amount"]
+            if uid == paid_by:
+                continue
+            net[uid] = net.get(uid, 0) - amt
+            net[paid_by] = net.get(paid_by, 0) + amt
+
+    for stl in settlements:
+        net[stl["from_user"]] = net.get(stl["from_user"], 0) + stl["amount"]
+        net[stl["to_user"]] = net.get(stl["to_user"], 0) - stl["amount"]
+
+    return net
+
+def simplify_debts(net_balances: Dict[str, float]) -> List[Dict]:
+    """Minimize transactions to settle all debts."""
+    debtors = []
+    creditors = []
+    for uid, balance in net_balances.items():
+        if balance < -0.01:
+            debtors.append([-balance, uid])
+        elif balance > 0.01:
+            creditors.append([balance, uid])
+
+    debtors.sort(reverse=True)
+    creditors.sort(reverse=True)
+
+    transactions = []
+    i, j = 0, 0
+    while i < len(debtors) and j < len(creditors):
+        amount = min(debtors[i][0], creditors[j][0])
+        if amount > 0.01:
+            transactions.append({
+                "from_user": debtors[i][1],
+                "to_user": creditors[j][1],
+                "amount": round(amount, 2)
+            })
+        debtors[i][0] -= amount
+        creditors[j][0] -= amount
+        if debtors[i][0] < 0.01:
+            i += 1
+        if creditors[j][0] < 0.01:
+            j += 1
+
+    return transactions
+
+@api_router.get("/groups/{group_id}/balances")
+async def get_group_balances(group_id: str, request: Request):
+    await get_current_user(request)
+    group = await db.groups.find_one({"group_id": group_id}, {"_id": 0})
+    if not group:
+        raise HTTPException(status_code=404, detail="Group not found")
+
+    net = await compute_net_balances(group_id)
+    simplified = simplify_debts(net)
+
+    member_map = {m["user_id"]: m["name"] for m in group["members"]}
+    balances = []
+    for uid, balance in net.items():
+        balances.append({
+            "user_id": uid,
+            "name": member_map.get(uid, "Unknown"),
+            "balance": round(balance, 2)
+        })
+
+    debts = []
+    for t in simplified:
+        debts.append({
+            "from_user": t["from_user"],
+            "from_name": member_map.get(t["from_user"], "Unknown"),
+            "to_user": t["to_user"],
+            "to_name": member_map.get(t["to_user"], "Unknown"),
+            "amount": t["amount"]
+        })
+
+    return {"balances": balances, "simplified_debts": debts}
+
+@api_router.get("/user/balance")
+async def get_user_balance(request: Request):
+    user = await get_current_user(request)
+    groups = await db.groups.find(
+        {"members.user_id": user["user_id"]}, {"_id": 0}
+    ).to_list(100)
+
+    total_owed = 0
+    total_owe = 0
+    by_person = {}
+
+    for g in groups:
+        net = await compute_net_balances(g["group_id"])
+        user_net = net.get(user["user_id"], 0)
+        if user_net > 0:
+            total_owed += user_net
+        elif user_net < 0:
+            total_owe += abs(user_net)
+
+        simplified = simplify_debts(net)
+        member_map = {m["user_id"]: m["name"] for m in g["members"]}
+        for t in simplified:
+            if t["from_user"] == user["user_id"]:
+                name = member_map.get(t["to_user"], "Unknown")
+                by_person[name] = by_person.get(name, 0) - t["amount"]
+            elif t["to_user"] == user["user_id"]:
+                name = member_map.get(t["from_user"], "Unknown")
+                by_person[name] = by_person.get(name, 0) + t["amount"]
+
+    return {
+        "total_owed": round(total_owed, 2),
+        "total_owe": round(total_owe, 2),
+        "net_balance": round(total_owed - total_owe, 2),
+        "by_person": [{
+            "name": name,
+            "amount": round(amt, 2)
+        } for name, amt in by_person.items() if abs(amt) > 0.01]
+    }
+
+async def get_group_response(group_id: str):
+    group = await db.groups.find_one({"group_id": group_id}, {"_id": 0})
+    if not group:
+        raise HTTPException(status_code=404, detail="Group not found")
+    net = await compute_net_balances(group_id)
+    simplified = simplify_debts(net)
+    member_map = {m["user_id"]: m["name"] for m in group["members"]}
+
+    group["balances"] = [
+        {"user_id": uid, "name": member_map.get(uid, "Unknown"), "balance": round(b, 2)}
+        for uid, b in net.items()
+    ]
+    group["simplified_debts"] = [
+        {"from_user": t["from_user"], "from_name": member_map.get(t["from_user"], "Unknown"),
+         "to_user": t["to_user"], "to_name": member_map.get(t["to_user"], "Unknown"),
+         "amount": t["amount"]}
+        for t in simplified
+    ]
+    return group
+
+# ─── AI ROUTES ────────────────────────────────────────────
+@api_router.post("/ai/categorize")
+async def ai_categorize(request: Request):
+    await get_current_user(request)
+    body = await request.json()
+    description = body.get("description", "")
+
+    if not EMERGENT_LLM_KEY:
+        return {"category": "Others"}
+
+    try:
+        from emergentintegrations.llm.chat import LlmChat, UserMessage
+        chat = LlmChat(
+            api_key=EMERGENT_LLM_KEY,
+            session_id=f"cat-{uuid.uuid4().hex[:8]}",
+            system_message=f"You are an expense categorizer. Given a description, return ONLY the category name from: {', '.join(CATEGORIES)}. Nothing else."
+        )
+        chat.with_model("openai", "gpt-4o")
+        resp = await chat.send_message(UserMessage(text=f"Categorize: {description}"))
+        category = resp.strip()
+        if category not in CATEGORIES:
+            category = "Others"
+        return {"category": category}
+    except Exception as e:
+        logger.error(f"AI categorize error: {e}")
+        return {"category": "Others"}
+
+@api_router.post("/ai/scan-receipt")
+async def ai_scan_receipt(request: Request):
+    await get_current_user(request)
+    body = await request.json()
+    image_base64 = body.get("image_base64", "")
+
+    if not EMERGENT_LLM_KEY or not image_base64:
+        return {"error": "Missing API key or image"}
+
+    try:
+        from emergentintegrations.llm.chat import LlmChat, UserMessage, ImageContent
+        chat = LlmChat(
+            api_key=EMERGENT_LLM_KEY,
+            session_id=f"receipt-{uuid.uuid4().hex[:8]}",
+            system_message="You parse receipts. Return ONLY valid JSON: {\"store\": \"...\", \"date\": \"...\", \"total\": 0.00, \"currency\": \"USD\", \"items\": [{\"name\": \"...\", \"price\": 0.00}], \"suggested_category\": \"...\"}"
+        )
+        chat.with_model("openai", "gpt-4o")
+        image = ImageContent(image_base64=image_base64)
+        resp = await chat.send_message(UserMessage(
+            text="Parse this receipt image. Return ONLY the JSON with store, date, total, currency, items, and suggested_category.",
+            file_contents=[image]
+        ))
+
+        json_str = resp.strip()
+        if json_str.startswith("```"):
+            json_str = json_str.split("```")[1]
+            if json_str.startswith("json"):
+                json_str = json_str[4:]
+        data = json.loads(json_str.strip())
+        return data
+    except Exception as e:
+        logger.error(f"AI receipt scan error: {e}")
+        return {"error": str(e), "total": 0, "items": [], "suggested_category": "Others"}
+
+# ─── UTILITY ROUTES ───────────────────────────────────────
+@api_router.get("/categories")
+async def get_categories():
+    return CATEGORIES
+
+@api_router.get("/currencies")
+async def get_currencies():
+    return CURRENCIES
+
 @api_router.get("/")
 async def root():
-    return {"message": "Hello World"}
+    return {"message": "Splitwisely API", "version": "1.0.0"}
 
-@api_router.post("/status", response_model=StatusCheck)
-async def create_status_check(input: StatusCheckCreate):
-    status_dict = input.dict()
-    status_obj = StatusCheck(**status_dict)
-    _ = await db.status_checks.insert_one(status_obj.dict())
-    return status_obj
-
-@api_router.get("/status", response_model=List[StatusCheck])
-async def get_status_checks():
-    status_checks = await db.status_checks.find().to_list(1000)
-    return [StatusCheck(**status_check) for status_check in status_checks]
-
-# Include the router in the main app
+# ─── APP SETUP ────────────────────────────────────────────
 app.include_router(api_router)
 
 app.add_middleware(
@@ -63,12 +706,20 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
-logger = logging.getLogger(__name__)
+@app.on_event("startup")
+async def startup():
+    await db.users.create_index("user_id", unique=True)
+    await db.users.create_index("email")
+    await db.user_sessions.create_index("session_token", unique=True)
+    await db.groups.create_index("group_id", unique=True)
+    await db.groups.create_index("members.user_id")
+    await db.expenses.create_index("expense_id", unique=True)
+    await db.expenses.create_index("group_id")
+    await db.settlements.create_index("settlement_id", unique=True)
+    await db.settlements.create_index("group_id")
+    await db.activities.create_index("group_id")
+    await db.activities.create_index("created_at")
+    logger.info("Splitwisely API started. Indexes created.")
 
 @app.on_event("shutdown")
 async def shutdown_db_client():

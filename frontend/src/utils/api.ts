@@ -1,0 +1,48 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
+const BACKEND_URL = process.env.EXPO_PUBLIC_BACKEND_URL;
+
+class ApiClient {
+  private async getToken(): Promise<string | null> {
+    return AsyncStorage.getItem('auth_token');
+  }
+
+  async fetch(endpoint: string, options: RequestInit = {}): Promise<any> {
+    const token = await this.getToken();
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      ...(options.headers as Record<string, string> || {}),
+    };
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+
+    const url = `${BACKEND_URL}${endpoint}`;
+    const response = await fetch(url, { ...options, headers });
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      throw new Error(errorText || `Request failed: ${response.status}`);
+    }
+
+    return response.json();
+  }
+
+  get(endpoint: string) {
+    return this.fetch(endpoint);
+  }
+
+  post(endpoint: string, body: any) {
+    return this.fetch(endpoint, { method: 'POST', body: JSON.stringify(body) });
+  }
+
+  put(endpoint: string, body: any) {
+    return this.fetch(endpoint, { method: 'PUT', body: JSON.stringify(body) });
+  }
+
+  delete(endpoint: string) {
+    return this.fetch(endpoint, { method: 'DELETE' });
+  }
+}
+
+export const api = new ApiClient();

@@ -1,0 +1,355 @@
+import React, { useState, useCallback } from 'react';
+import {
+  View, Text, TouchableOpacity, StyleSheet, ScrollView,
+  ActivityIndicator, RefreshControl, Alert
+} from 'react-native';
+import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
+import { Feather } from '@expo/vector-icons';
+import { useAuth } from '../../src/context/AuthContext';
+import { api } from '../../src/utils/api';
+import { Colors, Spacing, BorderRadius, Shadows } from '../../src/utils/colors';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Group, Expense } from '../../src/types';
+
+const CATEGORY_ICONS: Record<string, string> = {
+  'Food & Drink': 'coffee', 'Groceries': 'shopping-cart', 'Transportation': 'truck',
+  'Entertainment': 'film', 'Shopping': 'shopping-bag', 'Utilities': 'zap',
+  'Rent': 'home', 'Travel': 'map-pin', 'Healthcare': 'heart',
+  'Education': 'book', 'Personal': 'user', 'Sports': 'activity',
+  'Gifts': 'gift', 'Business': 'briefcase', 'Others': 'more-horizontal',
+};
+
+export default function GroupDetailScreen() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const { user } = useAuth();
+  const router = useRouter();
+  const [group, setGroup] = useState<Group | null>(null);
+  const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [activeTab, setActiveTab] = useState<'expenses' | 'balances'>('expenses');
+
+  const fetchData = useCallback(async () => {
+    try {
+      const [groupData, expenseData] = await Promise.all([
+        api.get(`/api/groups/${id}`),
+        api.get(`/api/expenses?group_id=${id}`),
+      ]);
+      setGroup(groupData);
+      setExpenses(expenseData);
+    } catch (e) {
+      console.error('Group detail fetch error:', e);
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, [id]);
+
+  useFocusEffect(
+    useCallback(() => {
+      fetchData();
+    }, [fetchData])
+  );
+
+  const getMemberName = (userId: string) => {
+    if (!group) return 'Unknown';
+    const member = group.members.find(m => m.user_id === userId);
+    return member ? (member.user_id === user?.user_id ? 'You' : member.name) : 'Unknown';
+  };
+
+  const deleteExpense = (expenseId: string) => {
+    Alert.alert('Delete Expense', 'Are you sure?', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete', style: 'destructive',
+        onPress: async () => {
+          try {
+            await api.delete(`/api/expenses/${expenseId}`);
+            fetchData();
+          } catch (e) {
+            Alert.alert('Error', 'Failed to delete');
+          }
+        }
+      }
+    ]);
+  };
+
+  const formatDate = (dateStr: string) => {
+    return new Date(dateStr).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  };
+
+  if (loading) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color={Colors.primary} />
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (!group) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.loadingContainer}>
+          <Text style={styles.errorText}>Group not found</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  return (
+    <SafeAreaView style={styles.container} edges={['top']}>
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        refreshControl={
+          <RefreshControl refreshing={refreshing}
+            onRefresh={() => { setRefreshing(true); fetchData(); }}
+            tintColor={Colors.primary}
+          />
+        }
+      >
+        {/* Header */}
+        <View style={styles.header}>
+          <TouchableOpacity testID="back-btn" onPress={() => router.back()} style={styles.backBtn}>
+            <Feather name="arrow-left" size={24} color={Colors.textPrimary} />
+          </TouchableOpacity>
+          <View style={styles.headerInfo}>
+            <Text style={styles.groupName}>{group.name}</Text>
+            <Text style={styles.memberCount}>
+              {group.members.length} member{group.members.length !== 1 ? 's' : ''}
+            </Text>
+          </View>
+        </View>
+
+        {/* Members */}
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.membersRow}>
+          {group.members.map((member) => (
+            <View key={member.user_id} style={styles.memberChip}>
+              <View style={styles.memberAvatar}>
+                <Text style={styles.memberAvatarText}>{member.name.charAt(0).toUpperCase()}</Text>
+              </View>
+              <Text style={styles.memberName} numberOfLines={1}>
+                {member.user_id === user?.user_id ? 'You' : member.name}
+              </Text>
+            </View>
+          ))}
+        </ScrollView>
+
+        {/* Tab Toggle */}
+        <View style={styles.tabRow}>
+          <TouchableOpacity
+            testID="expenses-tab"
+            style={[styles.tab, activeTab === 'expenses' && styles.tabActive]}
+            onPress={() => setActiveTab('expenses')}
+          >
+            <Text style={[styles.tabText, activeTab === 'expenses' && styles.tabTextActive]}>Expenses</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            testID="balances-tab"
+            style={[styles.tab, activeTab === 'balances' && styles.tabActive]}
+            onPress={() => setActiveTab('balances')}
+          >
+            <Text style={[styles.tabText, activeTab === 'balances' && styles.tabTextActive]}>Balances</Text>
+          </TouchableOpacity>
+        </View>
+
+        {activeTab === 'expenses' ? (
+          <>
+            {expenses.length === 0 ? (
+              <View style={styles.emptyState}>
+                <Feather name="file-text" size={40} color={Colors.border} />
+                <Text style={styles.emptyText}>No expenses yet</Text>
+              </View>
+            ) : (
+              expenses.map((expense) => (
+                <TouchableOpacity
+                  key={expense.expense_id}
+                  testID={`expense-${expense.expense_id}`}
+                  style={styles.expenseRow}
+                  onLongPress={() => deleteExpense(expense.expense_id)}
+                  activeOpacity={0.7}
+                >
+                  <View style={styles.categoryIcon}>
+                    <Feather
+                      name={(CATEGORY_ICONS[expense.category] || 'more-horizontal') as any}
+                      size={18}
+                      color={Colors.textPrimary}
+                    />
+                  </View>
+                  <View style={styles.expenseInfo}>
+                    <Text style={styles.expenseDesc}>{expense.description}</Text>
+                    <Text style={styles.expenseMeta}>
+                      {getMemberName(expense.paid_by)} paid · {formatDate(expense.created_at)}
+                    </Text>
+                  </View>
+                  <View style={styles.expenseAmountContainer}>
+                    <Text style={styles.expenseAmount}>
+                      {expense.currency} {expense.amount.toFixed(2)}
+                    </Text>
+                    <Text style={styles.splitLabel}>{expense.split_type}</Text>
+                  </View>
+                </TouchableOpacity>
+              ))
+            )}
+          </>
+        ) : (
+          <>
+            {/* Net Balances */}
+            {group.balances && group.balances.length > 0 && (
+              <View style={styles.balanceSection}>
+                <Text style={styles.subsectionTitle}>NET BALANCES</Text>
+                {group.balances.map((b) => (
+                  <View key={b.user_id} style={styles.balanceRow}>
+                    <View style={styles.memberAvatar}>
+                      <Text style={styles.memberAvatarText}>{b.name.charAt(0).toUpperCase()}</Text>
+                    </View>
+                    <Text style={styles.balanceName}>
+                      {b.user_id === user?.user_id ? 'You' : b.name}
+                    </Text>
+                    <Text style={[styles.balanceAmount, {
+                      color: b.balance > 0 ? Colors.success : b.balance < 0 ? Colors.danger : Colors.secondary
+                    }]}>
+                      {b.balance > 0 ? '+' : ''}{b.balance.toFixed(2)}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            )}
+
+            {/* Simplified Debts */}
+            {group.simplified_debts && group.simplified_debts.length > 0 && (
+              <View style={styles.balanceSection}>
+                <Text style={styles.subsectionTitle}>SIMPLIFIED DEBTS</Text>
+                {group.simplified_debts.map((debt, idx) => (
+                  <View key={idx} style={styles.debtRow}>
+                    <View style={styles.debtInfo}>
+                      <Text style={styles.debtNames}>
+                        <Text style={{ fontWeight: '700' }}>
+                          {debt.from_user === user?.user_id ? 'You' : debt.from_name}
+                        </Text>
+                        {' owes '}
+                        <Text style={{ fontWeight: '700' }}>
+                          {debt.to_user === user?.user_id ? 'You' : debt.to_name}
+                        </Text>
+                      </Text>
+                    </View>
+                    <Text style={styles.debtAmount}>${debt.amount.toFixed(2)}</Text>
+                  </View>
+                ))}
+              </View>
+            )}
+
+            {(!group.balances || group.balances.length === 0) && (
+              <View style={styles.emptyState}>
+                <Feather name="check-circle" size={40} color={Colors.success} />
+                <Text style={styles.emptyText}>All settled up!</Text>
+              </View>
+            )}
+          </>
+        )}
+      </ScrollView>
+
+      {/* Bottom Actions */}
+      <View style={styles.bottomActions}>
+        <TouchableOpacity
+          testID="add-expense-from-group"
+          style={styles.actionBtn}
+          onPress={() => router.push({ pathname: '/add-expense', params: { groupId: id, groupName: group.name } })}
+          activeOpacity={0.7}
+        >
+          <Feather name="plus" size={20} color={Colors.textInverse} />
+          <Text style={styles.actionBtnText}>Add Expense</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          testID="settle-up-from-group"
+          style={[styles.actionBtn, styles.settleBtn]}
+          onPress={() => router.push({ pathname: '/settle-up', params: { groupId: id, groupName: group.name } })}
+          activeOpacity={0.7}
+        >
+          <Feather name="check-circle" size={20} color={Colors.primary} />
+          <Text style={[styles.actionBtnText, { color: Colors.primary }]}>Settle Up</Text>
+        </TouchableOpacity>
+      </View>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: Colors.background },
+  loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
+  errorText: { fontSize: 16, color: Colors.textSecondary },
+  scrollContent: { paddingHorizontal: Spacing.lg, paddingBottom: 120 },
+  header: { flexDirection: 'row', alignItems: 'center', paddingTop: Spacing.md, paddingBottom: Spacing.md },
+  backBtn: { width: 44, height: 44, justifyContent: 'center' },
+  headerInfo: { flex: 1 },
+  groupName: { fontSize: 28, fontWeight: '800', color: Colors.textPrimary, letterSpacing: -1 },
+  memberCount: { fontSize: 14, color: Colors.textSecondary, marginTop: 2 },
+  membersRow: { marginBottom: Spacing.md },
+  memberChip: { alignItems: 'center', marginRight: Spacing.md, width: 60 },
+  memberAvatar: {
+    width: 40, height: 40, borderRadius: 20,
+    backgroundColor: Colors.surfaceSecondary, justifyContent: 'center', alignItems: 'center',
+  },
+  memberAvatarText: { fontSize: 16, fontWeight: '700', color: Colors.textPrimary },
+  memberName: { fontSize: 12, color: Colors.textSecondary, marginTop: 4, textAlign: 'center' },
+  tabRow: {
+    flexDirection: 'row', backgroundColor: Colors.surfaceSecondary,
+    borderRadius: BorderRadius.sm, padding: 4, marginBottom: Spacing.md,
+  },
+  tab: { flex: 1, paddingVertical: Spacing.sm, alignItems: 'center', borderRadius: 6 },
+  tabActive: { backgroundColor: Colors.surface, ...Shadows.sm },
+  tabText: { fontSize: 14, fontWeight: '600', color: Colors.textSecondary },
+  tabTextActive: { color: Colors.textPrimary },
+  emptyState: { alignItems: 'center', paddingVertical: Spacing.xxl },
+  emptyText: { fontSize: 16, fontWeight: '600', color: Colors.textSecondary, marginTop: Spacing.md },
+  expenseRow: {
+    flexDirection: 'row', alignItems: 'center', paddingVertical: Spacing.md,
+    borderBottomWidth: 1, borderBottomColor: Colors.border,
+  },
+  categoryIcon: {
+    width: 40, height: 40, borderRadius: 20,
+    backgroundColor: Colors.surfaceSecondary, justifyContent: 'center', alignItems: 'center',
+    marginRight: Spacing.md,
+  },
+  expenseInfo: { flex: 1 },
+  expenseDesc: { fontSize: 16, fontWeight: '600', color: Colors.textPrimary },
+  expenseMeta: { fontSize: 13, color: Colors.textSecondary, marginTop: 2 },
+  expenseAmountContainer: { alignItems: 'flex-end' },
+  expenseAmount: { fontSize: 16, fontWeight: '700', color: Colors.textPrimary, fontVariant: ['tabular-nums'] },
+  splitLabel: { fontSize: 11, color: Colors.textSecondary, marginTop: 2, textTransform: 'capitalize' },
+  balanceSection: { marginBottom: Spacing.lg },
+  subsectionTitle: {
+    fontSize: 12, fontWeight: '600', color: Colors.textSecondary,
+    letterSpacing: 1, marginBottom: Spacing.md,
+  },
+  balanceRow: {
+    flexDirection: 'row', alignItems: 'center', paddingVertical: Spacing.md,
+    borderBottomWidth: 1, borderBottomColor: Colors.border,
+  },
+  balanceName: { flex: 1, fontSize: 16, fontWeight: '500', color: Colors.textPrimary, marginLeft: Spacing.md },
+  balanceAmount: { fontSize: 17, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  debtRow: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    paddingVertical: Spacing.md, borderBottomWidth: 1, borderBottomColor: Colors.border,
+  },
+  debtInfo: { flex: 1, marginRight: Spacing.md },
+  debtNames: { fontSize: 15, color: Colors.textPrimary, lineHeight: 22 },
+  debtAmount: { fontSize: 17, fontWeight: '700', color: Colors.danger, fontVariant: ['tabular-nums'] },
+  bottomActions: {
+    position: 'absolute', bottom: 0, left: 0, right: 0,
+    flexDirection: 'row', gap: Spacing.sm,
+    paddingHorizontal: Spacing.lg, paddingVertical: Spacing.md,
+    paddingBottom: 34, backgroundColor: Colors.surface,
+    borderTopWidth: 1, borderTopColor: Colors.border,
+  },
+  actionBtn: {
+    flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+    gap: Spacing.sm, backgroundColor: Colors.primary, borderRadius: BorderRadius.pill,
+    minHeight: 52,
+  },
+  actionBtnText: { fontSize: 15, fontWeight: '600', color: Colors.textInverse },
+  settleBtn: {
+    backgroundColor: Colors.surface, borderWidth: 1, borderColor: Colors.border,
+  },
+});
