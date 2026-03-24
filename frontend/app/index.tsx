@@ -3,7 +3,7 @@ import {
   View, Text, TextInput, TouchableOpacity, StyleSheet,
   KeyboardAvoidingView, Platform, ActivityIndicator, Alert, ScrollView
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useRouter, useRootNavigationState } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { useAuth } from '../src/context/AuthContext';
 import { api } from '../src/utils/api';
@@ -19,13 +19,27 @@ export default function LoginScreen() {
   const [showPassword, setShowPassword] = useState(false);
   const { user, login, loading: authLoading } = useAuth();
   const router = useRouter();
+  const navigationState = useRootNavigationState();
   const callbackProcessed = useRef(false);
+  const hasNavigated = useRef(false);
 
   useEffect(() => {
-    if (user) {
-      router.replace('/(tabs)');
+    // Wait for navigation to be ready
+    if (!navigationState?.key) return;
+    
+    // Only redirect if user exists and we haven't already navigated
+    if (user && !hasNavigated.current) {
+      hasNavigated.current = true;
+      // Use setTimeout to avoid navigation during render
+      setTimeout(() => {
+        router.replace('/(tabs)');
+      }, 0);
     }
-  }, [user]);
+    // Reset flag when user logs out
+    if (!user) {
+      hasNavigated.current = false;
+    }
+  }, [user, navigationState?.key]);
 
   const processSessionId = async (sessionId: string) => {
     if (callbackProcessed.current) return;
