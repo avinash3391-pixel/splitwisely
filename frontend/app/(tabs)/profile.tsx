@@ -1,14 +1,15 @@
 import React, { useState } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, ScrollView,
-  TextInput, Alert, ActivityIndicator
+  TextInput, Alert, ActivityIndicator, Image
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { useAuth } from '../../src/context/AuthContext';
 import { api } from '../../src/utils/api';
-import { Colors, Spacing, BorderRadius, Shadows } from '../../src/utils/colors';
+import { Colors, Spacing, BorderRadius, Shadows, getAvatarColor } from '../../src/utils/colors';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import * as ImagePicker from 'expo-image-picker';
 
 const CURRENCIES = [
   { code: 'USD', symbol: '$' }, { code: 'EUR', symbol: '€' },
@@ -24,6 +25,7 @@ export default function ProfileScreen() {
   const [name, setName] = useState(user?.name || '');
   const [currency, setCurrency] = useState(user?.default_currency || 'USD');
   const [saving, setSaving] = useState(false);
+  const [uploadingPicture, setUploadingPicture] = useState(false);
 
   const handleSave = async () => {
     setSaving(true);
@@ -36,6 +38,37 @@ export default function ProfileScreen() {
       Alert.alert('Error', 'Failed to update profile');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handlePickImage = async () => {
+    try {
+      const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (status !== 'granted') {
+        Alert.alert('Permission Required', 'Please allow access to your photos to change your profile picture.');
+        return;
+      }
+
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.5,
+        base64: true,
+      });
+
+      if (!result.canceled && result.assets[0]) {
+        setUploadingPicture(true);
+        const base64Image = `data:image/jpeg;base64,${result.assets[0].base64}`;
+        await api.put('/api/users/profile', { picture: base64Image });
+        await refreshUser();
+        Alert.alert('Success', 'Profile picture updated');
+      }
+    } catch (e) {
+      console.error('Image pick error:', e);
+      Alert.alert('Error', 'Failed to update profile picture');
+    } finally {
+      setUploadingPicture(false);
     }
   };
 
@@ -64,13 +97,30 @@ export default function ProfileScreen() {
 
         {/* Avatar */}
         <View style={styles.avatarSection}>
-          <View style={styles.avatar}>
-            <Text style={styles.avatarText}>
-              {(user?.name || 'U').charAt(0).toUpperCase()}
-            </Text>
-          </View>
+          <TouchableOpacity onPress={handlePickImage} disabled={uploadingPicture}>
+            <View style={styles.avatarContainer}>
+              {user?.picture ? (
+                <Image source={{ uri: user.picture }} style={styles.avatarImage} />
+              ) : (
+                <View style={[styles.avatar, { backgroundColor: getAvatarColor(user?.user_id || 'default') }]}>
+                  <Text style={styles.avatarText}>
+                    {(user?.name || 'U').charAt(0).toUpperCase()}
+                  </Text>
+                </View>
+              )}
+              {uploadingPicture ? (
+                <View style={styles.avatarOverlay}>
+                  <ActivityIndicator color={Colors.textInverse} />
+                </View>
+              ) : (
+                <View style={styles.editBadge}>
+                  <Feather name="camera" size={14} color={Colors.textInverse} />
+                </View>
+              )}
+            </View>
+          </TouchableOpacity>
           <Text style={styles.userName}>{user?.name}</Text>
-          <Text style={styles.userEmail}>{user?.email}</Text>
+          <Text style={styles.userEmail}>{user?.email || user?.phone_number}</Text>
         </View>
 
         {/* Settings */}
@@ -190,12 +240,24 @@ const styles = StyleSheet.create({
     letterSpacing: -1, paddingTop: Spacing.md, paddingBottom: Spacing.lg,
   },
   avatarSection: { alignItems: 'center', marginBottom: Spacing.xl },
+  avatarContainer: { position: 'relative', marginBottom: Spacing.md },
   avatar: {
-    width: 80, height: 80, borderRadius: 40,
+    width: 100, height: 100, borderRadius: 50,
     backgroundColor: Colors.primary, justifyContent: 'center', alignItems: 'center',
-    marginBottom: Spacing.md,
   },
-  avatarText: { fontSize: 32, fontWeight: '800', color: Colors.textInverse },
+  avatarImage: { width: 100, height: 100, borderRadius: 50 },
+  avatarText: { fontSize: 40, fontWeight: '800', color: Colors.textInverse },
+  avatarOverlay: {
+    position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
+    backgroundColor: 'rgba(0,0,0,0.5)', borderRadius: 50,
+    justifyContent: 'center', alignItems: 'center',
+  },
+  editBadge: {
+    position: 'absolute', bottom: 0, right: 0,
+    width: 32, height: 32, borderRadius: 16,
+    backgroundColor: Colors.primary, justifyContent: 'center', alignItems: 'center',
+    borderWidth: 3, borderColor: Colors.background,
+  },
   userName: { fontSize: 22, fontWeight: '700', color: Colors.textPrimary },
   userEmail: { fontSize: 15, color: Colors.textSecondary, marginTop: Spacing.xs },
   section: { marginBottom: Spacing.lg },

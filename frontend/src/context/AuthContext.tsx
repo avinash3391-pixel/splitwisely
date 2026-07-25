@@ -1,5 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Platform } from 'react-native';
+import * as Notifications from 'expo-notifications';
 import { api } from '../utils/api';
 import { User } from '../types';
 
@@ -19,6 +21,25 @@ const AuthContext = createContext<AuthContextType>({
   refreshUser: async () => {},
 });
 
+// Register for push notifications
+async function registerForPushNotifications(user_id: string) {
+  if (Platform.OS === 'web') return;
+  
+  try {
+    const { status } = await Notifications.requestPermissionsAsync();
+    if (status !== 'granted') return;
+    
+    const tokenResp = await Notifications.getDevicePushTokenAsync();
+    await api.post('/api/register-push', {
+      user_id,
+      platform: Platform.OS,
+      device_token: tokenResp.data,
+    });
+  } catch (e) {
+    console.warn('Push registration failed:', e);
+  }
+}
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
@@ -29,6 +50,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (token) {
         const userData = await api.get('/api/auth/me');
         setUser(userData);
+        // Register for push on app open
+        registerForPushNotifications(userData.user_id);
       }
     } catch {
       await AsyncStorage.removeItem('auth_token');
@@ -45,6 +68,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const login = async (token: string, userData: User) => {
     await AsyncStorage.setItem('auth_token', token);
     setUser(userData);
+    // Register for push on login
+    registerForPushNotifications(userData.user_id);
   };
 
   const logout = async () => {

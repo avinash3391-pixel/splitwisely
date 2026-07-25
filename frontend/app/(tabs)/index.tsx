@@ -7,7 +7,7 @@ import { useRouter, useFocusEffect } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { useAuth } from '../../src/context/AuthContext';
 import { api } from '../../src/utils/api';
-import { Colors, Spacing, BorderRadius, Shadows, getAvatarColor, getInitials } from '../../src/utils/colors';
+import { Colors, Spacing, BorderRadius, Shadows, getAvatarColor, getInitials, getCurrencySymbol } from '../../src/utils/colors';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { UserBalance, Activity } from '../../src/types';
 
@@ -49,6 +49,9 @@ export default function DashboardScreen() {
   const formatAmount = (amount: number) => {
     return Math.abs(amount).toFixed(2);
   };
+
+  // Get currency symbol from user's default currency
+  const currencySymbol = getCurrencySymbol(user?.default_currency || 'USD');
 
   const getTimeAgo = (dateStr: string) => {
     const diff = Date.now() - new Date(dateStr).getTime();
@@ -105,7 +108,7 @@ export default function DashboardScreen() {
         <View style={styles.balanceCard}>
           <Text style={styles.balanceLabel}>OVERALL BALANCE</Text>
           <Text style={styles.balanceAmount}>
-            {(balance?.net_balance || 0) >= 0 ? '+' : '-'}${formatAmount(balance?.net_balance || 0)}
+            {(balance?.net_balance || 0) >= 0 ? '+' : '-'}{currencySymbol}{formatAmount(balance?.net_balance || 0)}
           </Text>
           <View style={styles.balanceRow}>
             <View style={styles.balanceItem}>
@@ -113,7 +116,7 @@ export default function DashboardScreen() {
               <View>
                 <Text style={styles.balanceItemLabel}>You are owed</Text>
                 <Text style={styles.balanceItemAmount}>
-                  ${formatAmount(balance?.total_owed || 0)}
+                  {currencySymbol}{formatAmount(balance?.total_owed || 0)}
                 </Text>
               </View>
             </View>
@@ -122,7 +125,7 @@ export default function DashboardScreen() {
               <View>
                 <Text style={styles.balanceItemLabel}>You owe</Text>
                 <Text style={styles.balanceItemAmount}>
-                  ${formatAmount(balance?.total_owe || 0)}
+                  {currencySymbol}{formatAmount(balance?.total_owe || 0)}
                 </Text>
               </View>
             </View>
@@ -219,7 +222,7 @@ export default function DashboardScreen() {
                     styles.personAmount,
                     { color: person.amount >= 0 ? Colors.positive : Colors.negative }
                   ]}>
-                    {person.amount >= 0 ? '+' : '-'}${formatAmount(person.amount)}
+                    {person.amount >= 0 ? '+' : '-'}{currencySymbol}{formatAmount(person.amount)}
                   </Text>
                 </View>
               );

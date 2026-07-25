@@ -114,3 +114,39 @@ export const getInitials = (name: string): string => {
   }
   return name.substring(0, 2).toUpperCase();
 };
+
+// Currency symbols map
+export const CurrencySymbols: { [key: string]: string } = {
+  USD: '$',
+  EUR: '€',
+  GBP: '£',
+  INR: '₹',
+  JPY: '¥',
+  CAD: 'C$',
+  AUD: 'A$',
+  CNY: '¥',
+  KRW: '₩',
+  MXN: '$',
+  BRL: 'R$',
+  CHF: 'CHF',
+  SEK: 'kr',
+  NZD: 'NZ$',
+  SGD: 'S$',
+  HKD: 'HK$',
+  THB: '฿',
+  PHP: '₱',
+  IDR: 'Rp',
+  MYR: 'RM',
+};
+
+// Get currency symbol
+export const getCurrencySymbol = (currencyCode: string): string => {
+  return CurrencySymbols[currencyCode?.toUpperCase()] || currencyCode || '$';
+};
+
+// Format amount with currency
+export const formatCurrency = (amount: number, currencyCode: string = 'USD'): string => {
+  const symbol = getCurrencySymbol(currencyCode);
+  const absAmount = Math.abs(amount).toFixed(2);
+  return `${symbol}${absAmount}`;
+};

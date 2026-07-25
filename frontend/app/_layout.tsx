@@ -1,14 +1,82 @@
-import { Stack } from 'expo-router';
+import { useEffect } from 'react';
+import { Platform } from 'react-native';
+import { Stack, useRouter } from 'expo-router';
 import { AuthProvider } from '../src/context/AuthContext';
 import { StatusBar } from 'expo-status-bar';
+import * as Notifications from 'expo-notifications';
+import * as Linking from 'expo-linking';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
+// 1. Foreground handler - MODULE SCOPE, before any component
+if (Platform.OS !== 'web') {
+  Notifications.setNotificationHandler({
+    handleNotification: async () => ({
+      shouldShowAlert: true,
+      shouldPlaySound: true,
+      shouldSetBadge: false,
+    }),
+  });
+}
+
+// 2. Android channel - MODULE SCOPE, before any component
+if (Platform.OS === 'android') {
+  Notifications.setNotificationChannelAsync('default', {
+    name: 'Default',
+    importance: Notifications.AndroidImportance.MAX,
+    sound: 'default',
+  });
+}
 
 export default function RootLayout() {
+  const router = useRouter();
+
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+
+    // 3. Warm tap - user taps notification while app is open
+    const tapSub = Notifications.addNotificationResponseReceivedListener(
+      (response) => {
+        const data = response.notification.request.content.data || {};
+        const url = (data.deeplink || data.action_url) as string;
+        if (!url) return;
+        url.startsWith('http') ? Linking.openURL(url) : router.push(url as any);
+      }
+    );
+
+    // 4. Cold-start tap - user tapped notification while app was killed
+    Notifications.getLastNotificationResponseAsync().then((response) => {
+      if (!response) return;
+      const data = response.notification.request.content.data || {};
+      const url = (data.deeplink || data.action_url) as string;
+      if (url) {
+        url.startsWith('http') ? Linking.openURL(url) : router.push(url as any);
+      }
+    });
+
+    // 5. Nudge denied users (weekly)
+    (async () => {
+      const { status, canAskAgain } = await Notifications.getPermissionsAsync();
+      if (status !== 'denied' || canAskAgain) return;
+      const lastNudge = await AsyncStorage.getItem('pushNudgeAt');
+      const oneWeek = 7 * 24 * 60 * 60 * 1000;
+      if (lastNudge && Date.now() - Number(lastNudge) <= oneWeek) return;
+      // Save timestamp - next nudge check will see this
+      await AsyncStorage.setItem('pushNudgeAt', String(Date.now()));
+    })();
+
+    // Cleanup
+    return () => {
+      tapSub.remove();
+    };
+  }, []);
+
   return (
     <AuthProvider>
       <StatusBar style="dark" />
       <Stack screenOptions={{ headerShown: false }}>
         <Stack.Screen name="index" />
         <Stack.Screen name="signup" />
+        <Stack.Screen name="phone-login" />
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="group/[id]" options={{ presentation: 'card' }} />
         <Stack.Screen name="expense/[id]" options={{ presentation: 'card' }} />

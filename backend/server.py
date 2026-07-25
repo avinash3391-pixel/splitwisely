@@ -32,11 +32,29 @@ db = client[db_name]
 JWT_SECRET = os.environ.get('JWT_SECRET', '')
 EMERGENT_LLM_KEY = os.environ.get('EMERGENT_LLM_KEY', '')
 
+# Push Notification Configuration (Emergent Managed)
+EMERGENT_PUSH_KEY = os.environ.get('EMERGENT_PUSH_KEY', 'placeholder')
+PUSH_BASE_URL = "https://integrations.emergentagent.com"
+
+# Push notification httpx client
+push_client = httpx.AsyncClient(
+    base_url=PUSH_BASE_URL,
+    headers={"X-Push-Key": EMERGENT_PUSH_KEY},
+    timeout=10.0,
+)
+
 # Twilio Configuration (optional - for production SMS)
 TWILIO_ACCOUNT_SID = os.environ.get('TWILIO_ACCOUNT_SID', '')
 TWILIO_AUTH_TOKEN = os.environ.get('TWILIO_AUTH_TOKEN', '')
 TWILIO_VERIFY_SERVICE = os.environ.get('TWILIO_VERIFY_SERVICE', '')
 USE_MOCK_OTP = not (TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN and TWILIO_VERIFY_SERVICE)
+
+# Currency exchange rates cache
+exchange_rates_cache = {
+    "rates": {},
+    "last_updated": None,
+    "base": "USD"
+}
 
 # Initialize Twilio client if configured
 twilio_client = None
@@ -425,6 +443,101 @@ async def link_phone_to_account(data: LinkPhoneRequest, request: Request, respon
     
     return {"message": "Phone number linked successfully", "phone_number": phone}
 
+# ─── PUSH NOTIFICATIONS ───────────────────────────────────
+class RegisterPushBody(BaseModel):
+    user_id: str
+    platform: str  # "android" | "ios"
+    device_token: str
+
+@api_router.post("/register-push", status_code=201)
+async def register_push(body: RegisterPushBody):
+    """Register device for push notifications"""
+    try:
+        resp = await push_client.post("/api/v1/push/users/register", json=body.model_dump())
+        if resp.status_code == 401:
+            raise HTTPException(500, "EMERGENT_PUSH_KEY missing or invalid")
+        if resp.status_code >= 500:
+            raise HTTPException(502, "Push provider unavailable")
+        resp.raise_for_status()
+        return {"status": "registered"}
+    except httpx.HTTPError as e:
+        logger.error(f"Push registration error: {e}")
+        raise HTTPException(502, "Push provider unavailable")
+
+async def send_push(
+    recipients: list,
+    data: dict,
+    idempotency_key: str = None,
+) -> None:
+    """Send push notification to users"""
+    if not recipients:
+        return
+    if len(recipients) > 100:
+        logger.warning("Chunking push recipients - max 100 per call")
+        for i in range(0, len(recipients), 100):
+            await send_push(recipients[i:i+100], data, f"{idempotency_key}_{i}" if idempotency_key else None)
+        return
+    if "title" not in data or "message" not in data:
+        raise ValueError("data must include title and message")
+    
+    payload = {"recipients": recipients, "data": data}
+    if idempotency_key:
+        payload["$idempotency_key"] = idempotency_key
+    
+    try:
+        resp = await push_client.post("/api/v1/push/trigger", json=payload)
+        if resp.status_code == 401:
+            logger.error("EMERGENT_PUSH_KEY missing or invalid")
+        elif resp.status_code >= 500:
+            logger.error("Push provider unavailable")
+        resp.raise_for_status()
+    except Exception as e:
+        logger.warning(f"Push notification failed (non-blocking): {e}")
+
+@api_router.post("/send-reminder")
+async def send_payment_reminder(request: Request):
+    """Send payment reminder to group members who owe money"""
+    user = await get_current_user(request)
+    body = await request.json()
+    group_id = body.get("group_id")
+    
+    if not group_id:
+        raise HTTPException(400, "group_id required")
+    
+    group = await db.groups.find_one({"group_id": group_id}, {"_id": 0})
+    if not group:
+        raise HTTPException(404, "Group not found")
+    
+    # Calculate balances
+    net = await compute_net_balances(group_id)
+    simplified = simplify_debts(net)
+    
+    # Find people who owe the current user
+    recipients = []
+    member_map = {m["user_id"]: m["name"] for m in group["members"]}
+    
+    for debt in simplified:
+        if debt["to_user"] == user["user_id"]:
+            recipients.append(debt["from_user"])
+    
+    if not recipients:
+        return {"message": "No pending payments to remind", "reminders_sent": 0}
+    
+    try:
+        await send_push(
+            recipients=recipients,
+            data={
+                "title": "Payment Reminder",
+                "message": f"{user['name']} sent you a reminder for pending payments in '{group['name']}'",
+                "action_url": f"/group/{group_id}",
+            },
+            idempotency_key=f"reminder_{group_id}_{user['user_id']}_{datetime.now(timezone.utc).strftime('%Y%m%d%H')}"
+        )
+    except Exception as e:
+        logger.warning(f"Reminder push failed: {e}")
+    
+    return {"message": "Reminders sent", "reminders_sent": len(recipients)}
+
 # ─── USER ROUTES ──────────────────────────────────────────
 @api_router.get("/users/search")
 async def search_users(q: str, request: Request):
@@ -504,6 +617,8 @@ async def update_profile(request: Request):
         update["name"] = body["name"]
     if "default_currency" in body:
         update["default_currency"] = body["default_currency"]
+    if "picture" in body:
+        update["picture"] = body["picture"]
     if update:
         await db.users.update_one({"user_id": user["user_id"]}, {"$set": update})
     updated = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "password_hash": 0})
@@ -1468,10 +1583,147 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# ─── CURRENCY CONVERSION ──────────────────────────────────
+@api_router.get("/currency/rates")
+async def get_exchange_rates():
+    """Get current exchange rates (refreshes every hour)"""
+    global exchange_rates_cache
+    
+    now = datetime.now(timezone.utc)
+    cache_age = (now - exchange_rates_cache["last_updated"]).total_seconds() if exchange_rates_cache["last_updated"] else float('inf')
+    
+    # Refresh if cache is older than 1 hour
+    if cache_age > 3600:
+        try:
+            async with httpx.AsyncClient() as client:
+                # Using exchangerate.host free API (no key required)
+                resp = await client.get("https://api.exchangerate.host/latest?base=USD", timeout=10)
+                if resp.status_code == 200:
+                    data = resp.json()
+                    exchange_rates_cache["rates"] = data.get("rates", {})
+                    exchange_rates_cache["last_updated"] = now
+                    exchange_rates_cache["base"] = "USD"
+        except Exception as e:
+            logger.error(f"Failed to fetch exchange rates: {e}")
+            # Return cached data if available, or default rates
+            if not exchange_rates_cache["rates"]:
+                exchange_rates_cache["rates"] = {
+                    "USD": 1.0, "EUR": 0.92, "GBP": 0.79, "INR": 83.0,
+                    "JPY": 149.0, "CAD": 1.36, "AUD": 1.53, "CNY": 7.24
+                }
+                exchange_rates_cache["last_updated"] = now
+    
+    return {
+        "base": exchange_rates_cache["base"],
+        "rates": exchange_rates_cache["rates"],
+        "last_updated": exchange_rates_cache["last_updated"].isoformat() if exchange_rates_cache["last_updated"] else None
+    }
+
+@api_router.post("/currency/convert")
+async def convert_currency(request: Request):
+    """Convert amount between currencies"""
+    body = await request.json()
+    amount = body.get("amount", 0)
+    from_currency = body.get("from", "USD").upper()
+    to_currency = body.get("to", "USD").upper()
+    
+    # Get rates
+    rates_data = await get_exchange_rates()
+    rates = rates_data["rates"]
+    
+    if from_currency not in rates or to_currency not in rates:
+        raise HTTPException(status_code=400, detail=f"Unsupported currency")
+    
+    # Convert through USD
+    amount_in_usd = amount / rates.get(from_currency, 1)
+    converted = amount_in_usd * rates.get(to_currency, 1)
+    
+    return {
+        "original_amount": amount,
+        "from_currency": from_currency,
+        "to_currency": to_currency,
+        "converted_amount": round(converted, 2),
+        "rate": round(rates.get(to_currency, 1) / rates.get(from_currency, 1), 6)
+    }
+
+# ─── EXPORT ENDPOINTS ─────────────────────────────────────
+@api_router.get("/groups/{group_id}/export")
+async def export_group_summary(group_id: str, format: str = "json", request: Request = None):
+    """Export group summary as JSON (CSV/PDF would need additional libraries)"""
+    if request:
+        await get_current_user(request)
+    
+    group = await db.groups.find_one({"group_id": group_id}, {"_id": 0})
+    if not group:
+        raise HTTPException(status_code=404, detail="Group not found")
+    
+    expenses = await db.expenses.find({"group_id": group_id}, {"_id": 0}).to_list(1000)
+    settlements = await db.settlements.find({"group_id": group_id}, {"_id": 0}).to_list(1000)
+    net = await compute_net_balances(group_id)
+    simplified = simplify_debts(net)
+    
+    member_map = {m["user_id"]: m["name"] for m in group["members"]}
+    
+    # Calculate totals by category
+    category_totals = {}
+    for exp in expenses:
+        cat = exp.get("category", "Other")
+        category_totals[cat] = category_totals.get(cat, 0) + exp["amount"]
+    
+    # Calculate who paid what
+    paid_by_member = {}
+    for exp in expenses:
+        payer = member_map.get(exp["paid_by"], "Unknown")
+        paid_by_member[payer] = paid_by_member.get(payer, 0) + exp["amount"]
+    
+    summary = {
+        "group_name": group["name"],
+        "export_date": datetime.now(timezone.utc).isoformat(),
+        "members": [m["name"] for m in group["members"]],
+        "total_expenses": len(expenses),
+        "total_amount": round(sum(e["amount"] for e in expenses), 2),
+        "total_settlements": len(settlements),
+        "category_breakdown": [{
+            "category": cat,
+            "total": round(total, 2)
+        } for cat, total in sorted(category_totals.items(), key=lambda x: -x[1])],
+        "paid_by_member": [{
+            "name": name,
+            "amount": round(amt, 2)
+        } for name, amt in paid_by_member.items()],
+        "current_balances": [{
+            "name": member_map.get(uid, "Unknown"),
+            "balance": round(bal, 2)
+        } for uid, bal in net.items()],
+        "settlements_needed": [{
+            "from": member_map.get(s["from_user"], "Unknown"),
+            "to": member_map.get(s["to_user"], "Unknown"),
+            "amount": round(s["amount"], 2)
+        } for s in simplified],
+        "expenses": [{
+            "date": exp["created_at"].isoformat() if hasattr(exp["created_at"], 'isoformat') else str(exp["created_at"]),
+            "description": exp["description"],
+            "amount": exp["amount"],
+            "currency": exp["currency"],
+            "category": exp.get("category", "Other"),
+            "paid_by": member_map.get(exp["paid_by"], "Unknown"),
+        } for exp in expenses]
+    }
+    
+    if format == "csv":
+        # Generate CSV string
+        csv_lines = ["Date,Description,Amount,Currency,Category,Paid By"]
+        for exp in summary["expenses"]:
+            csv_lines.append(f"{exp['date']},{exp['description']},{exp['amount']},{exp['currency']},{exp['category']},{exp['paid_by']}")
+        return Response(content="\n".join(csv_lines), media_type="text/csv")
+    
+    return summary
+
 @app.on_event("startup")
 async def startup():
     await db.users.create_index("user_id", unique=True)
     await db.users.create_index("email")
+    await db.users.create_index("phone_number")
     await db.user_sessions.create_index("session_token", unique=True)
     await db.groups.create_index("group_id", unique=True)
     await db.groups.create_index("members.user_id")
@@ -1484,6 +1736,7 @@ async def startup():
     await db.recurring_expenses.create_index("group_id")
     await db.group_invites.create_index("invite_code", unique=True)
     await db.expense_comments.create_index("expense_id")
+    await db.phone_otps.create_index("phone_number")
     logger.info("Splitwisely API started. Indexes created.")
 
 @app.on_event("shutdown")
