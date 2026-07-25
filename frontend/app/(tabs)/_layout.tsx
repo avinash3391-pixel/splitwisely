@@ -1,10 +1,10 @@
 import { Tabs, useRootNavigationState } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
-import { Colors } from '../../src/utils/colors';
+import { Colors, getAvatarColor, getInitials } from '../../src/utils/colors';
 import { useAuth } from '../../src/context/AuthContext';
 import { useRouter } from 'expo-router';
 import { useEffect, useRef } from 'react';
-import { View, ActivityIndicator, StyleSheet } from 'react-native';
+import { View, ActivityIndicator, StyleSheet, Text } from 'react-native';
 
 export default function TabLayout() {
   const { user, loading } = useAuth();
@@ -39,6 +39,10 @@ export default function TabLayout() {
     );
   }
 
+  // Get avatar color and initials for the Account tab icon
+  const avatarColor = getAvatarColor(user.user_id);
+  const initials = getInitials(user.name);
+
   return (
     <Tabs
       screenOptions={{
@@ -49,14 +53,14 @@ export default function TabLayout() {
           backgroundColor: Colors.surface,
           borderTopWidth: 1,
           borderTopColor: Colors.border,
-          height: 85,
+          height: 88,
           paddingTop: 8,
-          paddingBottom: 28,
+          paddingBottom: 30,
         },
         tabBarLabelStyle: {
           fontSize: 11,
           fontWeight: '600',
-          letterSpacing: 0.5,
+          letterSpacing: 0.3,
         },
       }}
     >
@@ -64,28 +68,48 @@ export default function TabLayout() {
         name="index"
         options={{
           title: 'Dashboard',
-          tabBarIcon: ({ color, size }) => <Feather name="home" size={size} color={color} />,
+          tabBarIcon: ({ color, focused }) => (
+            <View style={[styles.iconContainer, focused && styles.iconContainerActive]}>
+              <Feather name="home" size={22} color={color} />
+            </View>
+          ),
         }}
       />
       <Tabs.Screen
         name="groups"
         options={{
           title: 'Groups',
-          tabBarIcon: ({ color, size }) => <Feather name="users" size={size} color={color} />,
+          tabBarIcon: ({ color, focused }) => (
+            <View style={[styles.iconContainer, focused && styles.iconContainerActive]}>
+              <Feather name="users" size={22} color={color} />
+            </View>
+          ),
         }}
       />
       <Tabs.Screen
         name="activity"
         options={{
           title: 'Activity',
-          tabBarIcon: ({ color, size }) => <Feather name="activity" size={size} color={color} />,
+          tabBarIcon: ({ color, focused }) => (
+            <View style={[styles.iconContainer, focused && styles.iconContainerActive]}>
+              <Feather name="bell" size={22} color={color} />
+            </View>
+          ),
         }}
       />
       <Tabs.Screen
         name="profile"
         options={{
-          title: 'Profile',
-          tabBarIcon: ({ color, size }) => <Feather name="user" size={size} color={color} />,
+          title: 'Account',
+          tabBarIcon: ({ focused }) => (
+            <View style={[
+              styles.avatarIcon, 
+              { backgroundColor: avatarColor },
+              focused && styles.avatarIconActive
+            ]}>
+              <Text style={styles.avatarText}>{initials}</Text>
+            </View>
+          ),
         }}
       />
     </Tabs>
@@ -94,4 +118,27 @@ export default function TabLayout() {
 
 const styles = StyleSheet.create({
   loading: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: Colors.background },
+  iconContainer: {
+    padding: 4,
+    borderRadius: 8,
+  },
+  iconContainerActive: {
+    backgroundColor: Colors.primaryLight,
+  },
+  avatarIcon: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  avatarIconActive: {
+    borderWidth: 2,
+    borderColor: Colors.primary,
+  },
+  avatarText: {
+    color: Colors.textInverse,
+    fontSize: 11,
+    fontWeight: '700',
+  },
 });

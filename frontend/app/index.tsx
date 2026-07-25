@@ -237,7 +237,7 @@ export default function LoginScreen() {
         <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
           <View style={styles.header}>
             <View style={styles.logoContainer}>
-              <Feather name="divide-circle" size={40} color={Colors.primary} />
+              <Text style={styles.logoText}>S</Text>
             </View>
             <Text style={styles.title}>Splitwisely</Text>
             <Text style={styles.subtitle}>Split expenses with ease</Text>
@@ -333,12 +333,13 @@ const styles = StyleSheet.create({
   scrollContent: { flexGrow: 1, paddingHorizontal: Spacing.lg, justifyContent: 'center' },
   header: { alignItems: 'center', marginBottom: Spacing.xxl },
   logoContainer: {
-    width: 80, height: 80, borderRadius: 20,
-    backgroundColor: Colors.surface, justifyContent: 'center', alignItems: 'center',
+    width: 88, height: 88, borderRadius: 22,
+    backgroundColor: Colors.primary, justifyContent: 'center', alignItems: 'center',
     marginBottom: Spacing.md,
-    shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.08, shadowRadius: 12, elevation: 4,
+    shadowColor: Colors.primary, shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.3, shadowRadius: 16, elevation: 8,
   },
-  title: { fontSize: 36, fontWeight: '800', color: Colors.textPrimary, letterSpacing: -1.5 },
+  logoText: { fontSize: 44, fontWeight: '800', color: Colors.textInverse },
+  title: { fontSize: 36, fontWeight: '800', color: Colors.primary, letterSpacing: -1.5 },
   subtitle: { fontSize: 16, color: Colors.textSecondary, marginTop: Spacing.xs },
   form: { gap: Spacing.md },
   inputContainer: {
@@ -354,6 +355,7 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.primary, borderRadius: BorderRadius.pill,
     minHeight: 56, justifyContent: 'center', alignItems: 'center',
     marginTop: Spacing.sm,
+    shadowColor: Colors.primary, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.3, shadowRadius: 8, elevation: 4,
   },
   primaryBtnText: { color: Colors.textInverse, fontSize: 17, fontWeight: '600' },
   divider: { flexDirection: 'row', alignItems: 'center', marginVertical: Spacing.sm },
