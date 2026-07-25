@@ -240,7 +240,7 @@ const styles = StyleSheet.create({
     letterSpacing: -1, paddingTop: Spacing.md, paddingBottom: Spacing.lg,
   },
   avatarSection: { alignItems: 'center', marginBottom: Spacing.xl },
-  avatarContainer: { position: 'relative', marginBottom: Spacing.md },
+  avatarContainer: { position: 'relative', marginBottom: Spacing.md, overflow: 'visible' },
   avatar: {
     width: 100, height: 100, borderRadius: 50,
     backgroundColor: Colors.primary, justifyContent: 'center', alignItems: 'center',
@@ -253,10 +253,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center', alignItems: 'center',
   },
   editBadge: {
-    position: 'absolute', bottom: 0, right: 0,
+    position: 'absolute', bottom: 4, right: 4,
     width: 32, height: 32, borderRadius: 16,
     backgroundColor: Colors.primary, justifyContent: 'center', alignItems: 'center',
     borderWidth: 3, borderColor: Colors.background,
+    zIndex: 10,
   },
   userName: { fontSize: 22, fontWeight: '700', color: Colors.textPrimary },
   userEmail: { fontSize: 15, color: Colors.textSecondary, marginTop: Spacing.xs },
