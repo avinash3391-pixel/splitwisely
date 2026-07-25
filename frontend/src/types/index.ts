@@ -2,14 +2,24 @@ export interface User {
   user_id: string;
   email: string;
   name: string;
+  phone_number?: string;
   picture?: string;
   default_currency?: string;
+  is_placeholder?: boolean;
 }
 
 export interface GroupMember {
   user_id: string;
   email: string;
   name: string;
+  phone_number?: string;
+}
+
+export interface Contact {
+  id: string;
+  name: string;
+  phoneNumbers?: { number: string; label?: string }[];
+  emails?: { email: string; label?: string }[];
 }
 
 export interface Group {

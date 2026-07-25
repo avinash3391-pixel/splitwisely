@@ -32,6 +32,22 @@ db = client[db_name]
 JWT_SECRET = os.environ.get('JWT_SECRET', '')
 EMERGENT_LLM_KEY = os.environ.get('EMERGENT_LLM_KEY', '')
 
+# Twilio Configuration (optional - for production SMS)
+TWILIO_ACCOUNT_SID = os.environ.get('TWILIO_ACCOUNT_SID', '')
+TWILIO_AUTH_TOKEN = os.environ.get('TWILIO_AUTH_TOKEN', '')
+TWILIO_VERIFY_SERVICE = os.environ.get('TWILIO_VERIFY_SERVICE', '')
+USE_MOCK_OTP = not (TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN and TWILIO_VERIFY_SERVICE)
+
+# Initialize Twilio client if configured
+twilio_client = None
+if not USE_MOCK_OTP:
+    try:
+        from twilio.rest import Client
+        twilio_client = Client(TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN)
+    except ImportError:
+        USE_MOCK_OTP = True
+        logger.warning("Twilio not installed, using mock OTP")
+
 app = FastAPI()
 api_router = APIRouter(prefix="/api")
 
@@ -48,9 +64,30 @@ class UserLogin(BaseModel):
     email: str
     password: str
 
+# Phone OTP Models
+class PhoneOTPRequest(BaseModel):
+    phone_number: str
+
+class PhoneOTPVerify(BaseModel):
+    phone_number: str
+    code: str
+
+class PhoneLoginRequest(BaseModel):
+    phone_number: str
+    code: str
+
+class LinkPhoneRequest(BaseModel):
+    phone_number: str
+    code: str
+
+class AddMemberRequest(BaseModel):
+    identifier: str  # email or phone number
+    name: Optional[str] = None
+
 class GroupCreate(BaseModel):
     name: str
     member_emails: List[str] = []
+    member_identifiers: List[str] = []  # Can be emails or phone numbers
 
 class ExpenseCreate(BaseModel):
     group_id: str
@@ -228,15 +265,235 @@ async def logout(request: Request, response: Response):
     response.delete_cookie("session_token", path="/")
     return {"message": "Logged out"}
 
+# ─── PHONE OTP ROUTES ─────────────────────────────────────
+@api_router.post("/auth/phone/send-otp")
+async def send_phone_otp(data: PhoneOTPRequest):
+    """Send OTP to phone number for verification"""
+    phone = data.phone_number.strip()
+    if not phone.startswith('+'):
+        raise HTTPException(status_code=400, detail="Phone number must include country code (e.g., +1234567890)")
+    
+    if USE_MOCK_OTP:
+        # Mock OTP for development - store OTP in database
+        otp_code = "123456"  # Fixed code for testing
+        await db.phone_otps.update_one(
+            {"phone_number": phone},
+            {
+                "$set": {
+                    "phone_number": phone,
+                    "code": otp_code,
+                    "created_at": datetime.now(timezone.utc),
+                    "expires_at": datetime.now(timezone.utc) + timedelta(minutes=10),
+                    "verified": False
+                }
+            },
+            upsert=True
+        )
+        logger.info(f"[MOCK OTP] Sent OTP {otp_code} to {phone}")
+        return {"status": "pending", "mock": True, "message": "Development mode: Use code 123456"}
+    else:
+        # Real Twilio OTP
+        try:
+            verification = twilio_client.verify.services(TWILIO_VERIFY_SERVICE) \
+                .verifications.create(to=phone, channel="sms")
+            return {"status": verification.status}
+        except Exception as e:
+            logger.error(f"Twilio error: {e}")
+            raise HTTPException(status_code=400, detail=str(e))
+
+@api_router.post("/auth/phone/verify-otp")
+async def verify_phone_otp(data: PhoneOTPVerify):
+    """Verify OTP code"""
+    phone = data.phone_number.strip()
+    code = data.code.strip()
+    
+    if USE_MOCK_OTP:
+        # Check mock OTP from database
+        otp_record = await db.phone_otps.find_one({"phone_number": phone})
+        if not otp_record:
+            return {"valid": False, "message": "No OTP sent to this number"}
+        
+        expires_at = otp_record.get("expires_at")
+        if isinstance(expires_at, str):
+            expires_at = datetime.fromisoformat(expires_at)
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=timezone.utc)
+            
+        if expires_at < datetime.now(timezone.utc):
+            return {"valid": False, "message": "OTP expired"}
+        
+        if otp_record.get("code") == code:
+            await db.phone_otps.update_one(
+                {"phone_number": phone},
+                {"$set": {"verified": True}}
+            )
+            return {"valid": True}
+        return {"valid": False, "message": "Invalid OTP code"}
+    else:
+        # Real Twilio verification
+        try:
+            check = twilio_client.verify.services(TWILIO_VERIFY_SERVICE) \
+                .verification_checks.create(to=phone, code=code)
+            return {"valid": check.status == "approved"}
+        except Exception as e:
+            logger.error(f"Twilio verify error: {e}")
+            return {"valid": False, "message": str(e)}
+
+@api_router.post("/auth/phone/login")
+async def phone_login(data: PhoneLoginRequest, response: Response):
+    """Login or register with phone number"""
+    phone = data.phone_number.strip()
+    code = data.code.strip()
+    
+    # First verify OTP
+    if USE_MOCK_OTP:
+        otp_record = await db.phone_otps.find_one({"phone_number": phone})
+        if not otp_record or otp_record.get("code") != code:
+            raise HTTPException(status_code=401, detail="Invalid OTP")
+        
+        expires_at = otp_record.get("expires_at")
+        if isinstance(expires_at, str):
+            expires_at = datetime.fromisoformat(expires_at)
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=timezone.utc)
+        if expires_at < datetime.now(timezone.utc):
+            raise HTTPException(status_code=401, detail="OTP expired")
+    else:
+        try:
+            check = twilio_client.verify.services(TWILIO_VERIFY_SERVICE) \
+                .verification_checks.create(to=phone, code=code)
+            if check.status != "approved":
+                raise HTTPException(status_code=401, detail="Invalid OTP")
+        except Exception as e:
+            raise HTTPException(status_code=401, detail=str(e))
+    
+    # Check if user exists with this phone
+    existing = await db.users.find_one({"phone_number": phone}, {"_id": 0})
+    if existing:
+        user_id = existing["user_id"]
+        name = existing.get("name", "")
+        email = existing.get("email", "")
+    else:
+        # Create new user with phone
+        user_id = f"user_{uuid.uuid4().hex[:12]}"
+        name = f"User {phone[-4:]}"  # Default name from last 4 digits
+        email = ""
+        await db.users.insert_one({
+            "user_id": user_id,
+            "phone_number": phone,
+            "email": email,
+            "name": name,
+            "password_hash": "",
+            "default_currency": "USD",
+            "created_at": datetime.now(timezone.utc)
+        })
+    
+    token = await create_session(user_id, response)
+    return {"user_id": user_id, "email": email, "name": name, "phone_number": phone, "token": token}
+
+@api_router.post("/auth/phone/link")
+async def link_phone_to_account(data: LinkPhoneRequest, request: Request, response: Response):
+    """Link phone number to existing account (unified account)"""
+    user = await get_current_user(request)
+    phone = data.phone_number.strip()
+    code = data.code.strip()
+    
+    # Verify OTP first
+    if USE_MOCK_OTP:
+        otp_record = await db.phone_otps.find_one({"phone_number": phone})
+        if not otp_record or otp_record.get("code") != code:
+            raise HTTPException(status_code=401, detail="Invalid OTP")
+    else:
+        try:
+            check = twilio_client.verify.services(TWILIO_VERIFY_SERVICE) \
+                .verification_checks.create(to=phone, code=code)
+            if check.status != "approved":
+                raise HTTPException(status_code=401, detail="Invalid OTP")
+        except Exception as e:
+            raise HTTPException(status_code=401, detail=str(e))
+    
+    # Check if phone is already linked to another account
+    existing = await db.users.find_one({"phone_number": phone, "user_id": {"$ne": user["user_id"]}})
+    if existing:
+        raise HTTPException(status_code=400, detail="Phone number already linked to another account")
+    
+    # Link phone to current user
+    await db.users.update_one(
+        {"user_id": user["user_id"]},
+        {"$set": {"phone_number": phone}}
+    )
+    
+    return {"message": "Phone number linked successfully", "phone_number": phone}
+
 # ─── USER ROUTES ──────────────────────────────────────────
 @api_router.get("/users/search")
 async def search_users(q: str, request: Request):
     await get_current_user(request)
+    # Search by email OR phone number
     users = await db.users.find(
-        {"email": {"$regex": q, "$options": "i"}},
+        {
+            "$or": [
+                {"email": {"$regex": q, "$options": "i"}},
+                {"phone_number": {"$regex": q, "$options": "i"}},
+                {"name": {"$regex": q, "$options": "i"}}
+            ]
+        },
         {"_id": 0, "password_hash": 0}
     ).to_list(10)
     return users
+
+@api_router.post("/users/find-or-create")
+async def find_or_create_user(data: AddMemberRequest, request: Request):
+    """Find user by email or phone, or create placeholder for inviting"""
+    await get_current_user(request)
+    identifier = data.identifier.strip()
+    name = data.name or ""
+    
+    # Determine if it's email or phone
+    is_phone = identifier.startswith('+') or identifier.replace(' ', '').replace('-', '').isdigit()
+    
+    if is_phone:
+        # Normalize phone number
+        phone = identifier if identifier.startswith('+') else f"+{identifier}"
+        existing = await db.users.find_one({"phone_number": phone}, {"_id": 0, "password_hash": 0})
+        if existing:
+            return existing
+        # Create placeholder user
+        user_id = f"user_{uuid.uuid4().hex[:12]}"
+        user = {
+            "user_id": user_id,
+            "phone_number": phone,
+            "email": "",
+            "name": name or f"User {phone[-4:]}",
+            "password_hash": "",
+            "default_currency": "USD",
+            "is_placeholder": True,
+            "created_at": datetime.now(timezone.utc)
+        }
+        await db.users.insert_one(user)
+        del user["password_hash"]
+        return user
+    else:
+        # It's an email
+        email = identifier.lower()
+        existing = await db.users.find_one({"email": email}, {"_id": 0, "password_hash": 0})
+        if existing:
+            return existing
+        # Create placeholder user
+        user_id = f"user_{uuid.uuid4().hex[:12]}"
+        user = {
+            "user_id": user_id,
+            "email": email,
+            "phone_number": "",
+            "name": name or email.split('@')[0],
+            "password_hash": "",
+            "default_currency": "USD",
+            "is_placeholder": True,
+            "created_at": datetime.now(timezone.utc)
+        }
+        await db.users.insert_one(user)
+        del user["password_hash"]
+        return user
 
 @api_router.put("/users/profile")
 async def update_profile(request: Request):
@@ -253,27 +510,82 @@ async def update_profile(request: Request):
     return updated
 
 # ─── GROUP ROUTES ─────────────────────────────────────────
+async def find_or_create_member(identifier: str, current_user_id: str = None) -> dict:
+    """Helper to find or create a user by email or phone"""
+    identifier = identifier.strip()
+    if not identifier:
+        return None
+    
+    # Determine if it's phone or email
+    is_phone = identifier.startswith('+') or (identifier.replace(' ', '').replace('-', '').isdigit() and len(identifier) >= 6)
+    
+    if is_phone:
+        phone = identifier if identifier.startswith('+') else f"+{identifier}"
+        existing = await db.users.find_one({"phone_number": phone}, {"_id": 0, "password_hash": 0})
+        if existing:
+            return {"user_id": existing["user_id"], "email": existing.get("email", ""), "name": existing["name"], "phone_number": phone}
+        # Create placeholder
+        user_id = f"user_{uuid.uuid4().hex[:12]}"
+        user = {
+            "user_id": user_id,
+            "phone_number": phone,
+            "email": "",
+            "name": f"User {phone[-4:]}",
+            "password_hash": "",
+            "default_currency": "USD",
+            "is_placeholder": True,
+            "created_at": datetime.now(timezone.utc)
+        }
+        await db.users.insert_one(user)
+        return {"user_id": user_id, "email": "", "name": user["name"], "phone_number": phone}
+    else:
+        email = identifier.lower()
+        existing = await db.users.find_one({"email": email}, {"_id": 0, "password_hash": 0})
+        if existing:
+            return {"user_id": existing["user_id"], "email": email, "name": existing["name"], "phone_number": existing.get("phone_number", "")}
+        # Create placeholder
+        user_id = f"user_{uuid.uuid4().hex[:12]}"
+        user = {
+            "user_id": user_id,
+            "email": email,
+            "phone_number": "",
+            "name": email.split("@")[0],
+            "password_hash": "",
+            "default_currency": "USD",
+            "is_placeholder": True,
+            "created_at": datetime.now(timezone.utc)
+        }
+        await db.users.insert_one(user)
+        return {"user_id": user_id, "email": email, "name": user["name"], "phone_number": ""}
+
 @api_router.post("/groups")
 async def create_group(data: GroupCreate, request: Request):
     user = await get_current_user(request)
     group_id = f"grp_{uuid.uuid4().hex[:12]}"
 
-    members = [{"user_id": user["user_id"], "email": user["email"], "name": user["name"]}]
-    for email in data.member_emails:
-        email = email.lower().strip()
-        if email == user["email"]:
+    members = [{"user_id": user["user_id"], "email": user["email"], "name": user["name"], "phone_number": user.get("phone_number", "")}]
+    
+    # Support both member_emails (backward compat) and member_identifiers (new)
+    all_identifiers = list(data.member_emails) + list(data.member_identifiers)
+    
+    for identifier in all_identifiers:
+        identifier = identifier.strip()
+        if not identifier:
             continue
-        member = await db.users.find_one({"email": email}, {"_id": 0, "password_hash": 0})
-        if member:
-            members.append({"user_id": member["user_id"], "email": member["email"], "name": member["name"]})
-        else:
-            stub_id = f"user_{uuid.uuid4().hex[:12]}"
-            await db.users.insert_one({
-                "user_id": stub_id, "email": email, "name": email.split("@")[0],
-                "password_hash": "", "picture": "", "default_currency": "USD",
-                "created_at": datetime.now(timezone.utc)
+        # Skip if same as current user
+        if identifier.lower() == user.get("email", "").lower():
+            continue
+        if identifier == user.get("phone_number", ""):
+            continue
+        
+        member = await find_or_create_member(identifier, user["user_id"])
+        if member and not any(m["user_id"] == member["user_id"] for m in members):
+            members.append({
+                "user_id": member["user_id"],
+                "email": member.get("email", ""),
+                "name": member["name"],
+                "phone_number": member.get("phone_number", "")
             })
-            members.append({"user_id": stub_id, "email": email, "name": email.split("@")[0]})
 
     group = {
         "group_id": group_id, "name": data.name, "members": members,
@@ -315,28 +627,30 @@ async def get_group(group_id: str, request: Request):
 async def add_group_member(group_id: str, request: Request):
     user = await get_current_user(request)
     body = await request.json()
-    email = body.get("email", "").lower().strip()
-    if not email:
-        raise HTTPException(status_code=400, detail="Email required")
+    identifier = body.get("identifier") or body.get("email", "")
+    identifier = identifier.strip()
+    
+    if not identifier:
+        raise HTTPException(status_code=400, detail="Email or phone number required")
 
     group = await db.groups.find_one({"group_id": group_id}, {"_id": 0})
     if not group:
         raise HTTPException(status_code=404, detail="Group not found")
 
-    if any(m["email"] == email for m in group["members"]):
+    member = await find_or_create_member(identifier, user["user_id"])
+    if not member:
+        raise HTTPException(status_code=400, detail="Invalid identifier")
+    
+    # Check if already a member
+    if any(m["user_id"] == member["user_id"] for m in group["members"]):
         raise HTTPException(status_code=400, detail="Already a member")
 
-    member = await db.users.find_one({"email": email}, {"_id": 0, "password_hash": 0})
-    if not member:
-        stub_id = f"user_{uuid.uuid4().hex[:12]}"
-        await db.users.insert_one({
-            "user_id": stub_id, "email": email, "name": email.split("@")[0],
-            "password_hash": "", "picture": "", "default_currency": "USD",
-            "created_at": datetime.now(timezone.utc)
-        })
-        member = {"user_id": stub_id, "email": email, "name": email.split("@")[0]}
-
-    new_member = {"user_id": member["user_id"], "email": member["email"], "name": member["name"]}
+    new_member = {
+        "user_id": member["user_id"],
+        "email": member.get("email", ""),
+        "name": member["name"],
+        "phone_number": member.get("phone_number", "")
+    }
     await db.groups.update_one({"group_id": group_id}, {"$push": {"members": new_member}})
 
     await add_activity("member_added", group_id, f"{user['name']} added {member['name']}", user["user_id"], user["name"])

@@ -6,9 +6,16 @@ import {
 import { useRouter, useFocusEffect } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { api } from '../../src/utils/api';
-import { Colors, Spacing, BorderRadius, Shadows } from '../../src/utils/colors';
+import { Colors, Spacing, BorderRadius, Shadows, getAvatarColor, getInitials } from '../../src/utils/colors';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Group } from '../../src/types';
+import ContactPicker from '../../src/components/ContactPicker';
+
+interface MemberToAdd {
+  name: string;
+  identifier: string;
+  type: 'phone' | 'email';
+}
 
 export default function GroupsScreen() {
   const router = useRouter();
@@ -16,9 +23,9 @@ export default function GroupsScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
+  const [showContactPicker, setShowContactPicker] = useState(false);
   const [newGroupName, setNewGroupName] = useState('');
-  const [memberEmail, setMemberEmail] = useState('');
-  const [memberEmails, setMemberEmails] = useState<string[]>([]);
+  const [membersToAdd, setMembersToAdd] = useState<MemberToAdd[]>([]);
   const [creating, setCreating] = useState(false);
 
   const fetchGroups = useCallback(async () => {
@@ -39,18 +46,18 @@ export default function GroupsScreen() {
     }, [fetchGroups])
   );
 
-  const addMember = () => {
-    const email = memberEmail.trim().toLowerCase();
-    if (!email || !email.includes('@')) {
-      Alert.alert('Error', 'Enter a valid email');
+  const handleContactSelect = (contact: { name: string; identifier: string; type: 'phone' | 'email' }) => {
+    // Check if already added
+    if (membersToAdd.some(m => m.identifier === contact.identifier)) {
+      Alert.alert('Already Added', 'This contact has already been added');
       return;
     }
-    if (memberEmails.includes(email)) {
-      Alert.alert('Error', 'Already added');
-      return;
-    }
-    setMemberEmails([...memberEmails, email]);
-    setMemberEmail('');
+    setMembersToAdd([...membersToAdd, contact]);
+    setShowContactPicker(false);
+  };
+
+  const removeMember = (index: number) => {
+    setMembersToAdd(membersToAdd.filter((_, i) => i !== index));
   };
 
   const createGroup = async () => {
@@ -60,10 +67,15 @@ export default function GroupsScreen() {
     }
     setCreating(true);
     try {
-      await api.post('/api/groups', { name: newGroupName, member_emails: memberEmails });
+      // Convert membersToAdd to the format expected by the API
+      const memberIdentifiers = membersToAdd.map(m => m.identifier);
+      await api.post('/api/groups', { 
+        name: newGroupName, 
+        member_identifiers: memberIdentifiers 
+      });
       setShowCreate(false);
       setNewGroupName('');
-      setMemberEmails([]);
+      setMembersToAdd([]);
       fetchGroups();
     } catch (e) {
       Alert.alert('Error', 'Failed to create group');
@@ -183,40 +195,54 @@ export default function GroupsScreen() {
             />
 
             <Text style={[styles.fieldLabel, { marginTop: Spacing.lg }]}>ADD MEMBERS</Text>
-            <View style={styles.memberInputRow}>
-              <TextInput
-                testID="member-email-input"
-                style={[styles.textInput, { flex: 1 }]}
-                placeholder="Enter email"
-                placeholderTextColor={Colors.secondary}
-                value={memberEmail}
-                onChangeText={setMemberEmail}
-                keyboardType="email-address"
-                autoCapitalize="none"
-              />
-              <TouchableOpacity
-                testID="add-member-btn"
-                style={styles.addMemberBtn}
-                onPress={addMember}
-                activeOpacity={0.7}
-              >
-                <Feather name="plus" size={20} color={Colors.textInverse} />
-              </TouchableOpacity>
-            </View>
+            <TouchableOpacity
+              testID="open-contact-picker"
+              style={styles.contactPickerBtn}
+              onPress={() => setShowContactPicker(true)}
+              activeOpacity={0.7}
+            >
+              <Feather name="user-plus" size={20} color={Colors.primary} />
+              <Text style={styles.contactPickerText}>Add from contacts or by phone/email</Text>
+              <Feather name="chevron-right" size={20} color={Colors.secondary} />
+            </TouchableOpacity>
 
-            {memberEmails.map((email, idx) => (
-              <View key={idx} style={styles.memberChip}>
-                <Text style={styles.memberChipText}>{email}</Text>
-                <TouchableOpacity
-                  testID={`remove-member-${idx}`}
-                  onPress={() => setMemberEmails(memberEmails.filter((_, i) => i !== idx))}
-                >
-                  <Feather name="x" size={16} color={Colors.secondary} />
-                </TouchableOpacity>
-              </View>
-            ))}
+            {membersToAdd.map((member, idx) => {
+              const avatarColor = getAvatarColor(member.identifier);
+              return (
+                <View key={idx} style={styles.memberChip}>
+                  <View style={[styles.memberAvatar, { backgroundColor: avatarColor }]}>
+                    <Text style={styles.memberAvatarText}>
+                      {member.name ? getInitials(member.name) : (member.type === 'phone' ? '#' : '@')}
+                    </Text>
+                  </View>
+                  <View style={styles.memberInfo}>
+                    {member.name && <Text style={styles.memberName}>{member.name}</Text>}
+                    <Text style={styles.memberIdentifier}>
+                      <Feather name={member.type === 'phone' ? 'phone' : 'mail'} size={12} color={Colors.secondary} />
+                      {' '}{member.identifier}
+                    </Text>
+                  </View>
+                  <TouchableOpacity
+                    testID={`remove-member-${idx}`}
+                    style={styles.removeMemberBtn}
+                    onPress={() => removeMember(idx)}
+                  >
+                    <Feather name="x" size={18} color={Colors.danger} />
+                  </TouchableOpacity>
+                </View>
+              );
+            })}
           </ScrollView>
         </SafeAreaView>
+      </Modal>
+
+      {/* Contact Picker Modal */}
+      <Modal visible={showContactPicker} animationType="slide" presentationStyle="pageSheet">
+        <ContactPicker
+          visible={showContactPicker}
+          onSelectContact={handleContactSelect}
+          onClose={() => setShowContactPicker(false)}
+        />
       </Modal>
     </SafeAreaView>
   );
@@ -283,10 +309,26 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.primary, justifyContent: 'center', alignItems: 'center',
   },
   memberChip: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    backgroundColor: Colors.surface, borderRadius: BorderRadius.sm,
+    flexDirection: 'row', alignItems: 'center',
+    backgroundColor: Colors.surface, borderRadius: BorderRadius.md,
     padding: Spacing.md, marginTop: Spacing.sm,
     borderWidth: 1, borderColor: Colors.border,
   },
   memberChipText: { fontSize: 15, color: Colors.textPrimary },
+  contactPickerBtn: {
+    flexDirection: 'row', alignItems: 'center',
+    backgroundColor: Colors.surface, borderRadius: BorderRadius.md,
+    padding: Spacing.md, borderWidth: 1, borderColor: Colors.border,
+    gap: Spacing.sm,
+  },
+  contactPickerText: { flex: 1, fontSize: 15, color: Colors.textPrimary },
+  memberAvatar: {
+    width: 40, height: 40, borderRadius: 20,
+    justifyContent: 'center', alignItems: 'center', marginRight: Spacing.md,
+  },
+  memberAvatarText: { fontSize: 14, fontWeight: '700', color: Colors.textInverse },
+  memberInfo: { flex: 1 },
+  memberName: { fontSize: 15, fontWeight: '600', color: Colors.textPrimary },
+  memberIdentifier: { fontSize: 13, color: Colors.textSecondary, marginTop: 2 },
+  removeMemberBtn: { padding: Spacing.sm },
 });

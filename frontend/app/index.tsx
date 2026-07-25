@@ -309,6 +309,17 @@ export default function LoginScreen() {
               <Feather name="globe" size={20} color={Colors.primary} />
               <Text style={styles.googleBtnText}>Continue with Google</Text>
             </TouchableOpacity>
+
+            <TouchableOpacity
+              testID="phone-login-button"
+              style={styles.phoneBtn}
+              onPress={() => router.push('/phone-login')}
+              disabled={loading}
+              activeOpacity={0.7}
+            >
+              <Feather name="smartphone" size={20} color={Colors.primary} />
+              <Text style={styles.phoneBtnText}>Continue with Phone</Text>
+            </TouchableOpacity>
           </View>
 
           <TouchableOpacity
@@ -367,6 +378,13 @@ const styles = StyleSheet.create({
     minHeight: 56, borderWidth: 1, borderColor: Colors.border, gap: Spacing.sm,
   },
   googleBtnText: { fontSize: 17, fontWeight: '600', color: Colors.textPrimary },
+  phoneBtn: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+    backgroundColor: Colors.surface, borderRadius: BorderRadius.pill,
+    minHeight: 56, borderWidth: 1, borderColor: Colors.border, gap: Spacing.sm,
+    marginTop: Spacing.sm,
+  },
+  phoneBtnText: { fontSize: 17, fontWeight: '600', color: Colors.textPrimary },
   switchAuth: { alignItems: 'center', marginTop: Spacing.xl, paddingBottom: Spacing.xl },
   switchText: { fontSize: 15, color: Colors.textSecondary },
   switchTextBold: { fontWeight: '700', color: Colors.textPrimary },

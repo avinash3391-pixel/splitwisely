@@ -12,7 +12,8 @@
       "supportsTablet": true,
       "infoPlist": {
         "NSCameraUsageDescription": "Scan receipts to split expenses",
-        "NSPhotoLibraryUsageDescription": "Upload receipt photos to split expenses"
+        "NSPhotoLibraryUsageDescription": "Upload receipt photos to split expenses",
+        "NSContactsUsageDescription": "Add friends from your contacts to split expenses"
       },
       "bundleIdentifier": "com.emergent.groupexpensev.jhaa45"
     },
@@ -24,7 +25,8 @@
       "edgeToEdgeEnabled": true,
       "permissions": [
         "CAMERA",
-        "READ_EXTERNAL_STORAGE"
+        "READ_EXTERNAL_STORAGE",
+        "READ_CONTACTS"
       ],
       "package": "com.emergent.groupexpensev.jhaa45"
     },
