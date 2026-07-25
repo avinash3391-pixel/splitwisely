@@ -48,13 +48,10 @@ export default function ProfileScreen() {
         onPress: async () => {
           try {
             await logout();
-            // Use replace to prevent going back to authenticated screens
-            router.replace('/');
           } catch (e) {
             console.error('Logout error:', e);
-            // Even if API fails, still navigate to login
-            router.replace('/');
           }
+          // Navigation is handled by the tabs layout when user becomes null
         },
       },
     ]);

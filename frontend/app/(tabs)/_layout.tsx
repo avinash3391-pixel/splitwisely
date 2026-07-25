@@ -1,8 +1,7 @@
-import { Tabs, useRootNavigationState } from 'expo-router';
+import { Tabs, useRootNavigationState, useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { Colors, getAvatarColor, getInitials } from '../../src/utils/colors';
 import { useAuth } from '../../src/context/AuthContext';
-import { useRouter } from 'expo-router';
 import { useEffect, useRef } from 'react';
 import { View, ActivityIndicator, StyleSheet, Text } from 'react-native';
 
@@ -16,13 +15,19 @@ export default function TabLayout() {
     // Wait for navigation to be ready
     if (!navigationState?.key) return;
     
-    // Only redirect once when user becomes null and not loading
+    // Redirect to login when user logs out
     if (!loading && !user && !hasRedirected.current) {
       hasRedirected.current = true;
-      // Use setTimeout to avoid navigation during render
+      // Use setTimeout to ensure state is fully updated
       setTimeout(() => {
+        // Use dismissTo to clear navigation stack and go to login
+        try {
+          router.dismissAll();
+        } catch (e) {
+          // dismissAll might not be available in all versions
+        }
         router.replace('/');
-      }, 0);
+      }, 100);
     }
     
     // Reset flag when user logs back in
@@ -31,6 +36,7 @@ export default function TabLayout() {
     }
   }, [user, loading, navigationState?.key]);
 
+  // Show loading while auth state is being determined OR when user just logged out
   if (loading || !user) {
     return (
       <View style={styles.loading}>
