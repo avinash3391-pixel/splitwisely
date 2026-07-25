@@ -13,7 +13,8 @@
       "infoPlist": {
         "NSCameraUsageDescription": "Scan receipts to split expenses",
         "NSPhotoLibraryUsageDescription": "Upload receipt photos to split expenses"
-      }
+      },
+      "bundleIdentifier": "com.emergent.groupexpensev.jhaa45"
     },
     "android": {
       "adaptiveIcon": {
@@ -21,7 +22,11 @@
         "backgroundColor": "#000"
       },
       "edgeToEdgeEnabled": true,
-      "permissions": ["CAMERA", "READ_EXTERNAL_STORAGE"]
+      "permissions": [
+        "CAMERA",
+        "READ_EXTERNAL_STORAGE"
+      ],
+      "package": "com.emergent.groupexpensev.jhaa45"
     },
     "web": {
       "bundler": "metro",
