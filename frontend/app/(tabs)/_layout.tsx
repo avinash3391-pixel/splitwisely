@@ -1,4 +1,4 @@
-import { Tabs, useRootNavigationState, useRouter } from 'expo-router';
+import { Tabs, useRootNavigationState, useRouter, useSegments } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { Colors, getAvatarColor, getInitials } from '../../src/utils/colors';
 import { useAuth } from '../../src/context/AuthContext';
@@ -8,6 +8,7 @@ import { View, ActivityIndicator, StyleSheet, Text } from 'react-native';
 export default function TabLayout() {
   const { user, loading } = useAuth();
   const router = useRouter();
+  const segments = useSegments();
   const navigationState = useRootNavigationState();
   const hasRedirected = useRef(false);
 
@@ -18,16 +19,8 @@ export default function TabLayout() {
     // Redirect to login when user logs out
     if (!loading && !user && !hasRedirected.current) {
       hasRedirected.current = true;
-      // Use setTimeout to ensure state is fully updated
-      setTimeout(() => {
-        // Use dismissTo to clear navigation stack and go to login
-        try {
-          router.dismissAll();
-        } catch (e) {
-          // dismissAll might not be available in all versions
-        }
-        router.replace('/');
-      }, 100);
+      // Navigate to login screen
+      router.replace('/');
     }
     
     // Reset flag when user logs back in
