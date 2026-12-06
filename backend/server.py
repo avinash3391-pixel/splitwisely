@@ -12,6 +12,8 @@ from pydantic import BaseModel, Field
 from typing import List, Optional, Dict
 from datetime import datetime, timezone, timedelta
 import bcrypt
+import asyncio
+import calendar
 import hashlib
 from pymongo.errors import DuplicateKeyError
 import re
@@ -1464,37 +1466,98 @@ async def create_recurring_expense(request: Request):
     user = await get_current_user(request)
     body = await request.json()
     group = await require_group(body.get("group_id"), user)
-    if body.get("paid_by") not in {m["user_id"] for m in group["members"]}:
+    ids = [m["user_id"] for m in group["members"]]
+    if body.get("paid_by") not in ids:
         raise HTTPException(400, "Payer must be a group member")
-    amount_units(body.get("amount"), body.get("currency", "USD"))
-    if body.get("frequency", "monthly") not in {"weekly", "fortnightly", "monthly", "yearly"}:
+    currency = body.get("currency", "USD")
+    amount = body.get("amount")
+    amount_units(amount, currency)
+    description = str(body.get("description", "")).strip()
+    if not description:
+        raise HTTPException(400, "Description required")
+    frequency = body.get("frequency", "monthly")
+    if frequency not in {"weekly", "fortnightly", "monthly", "yearly"}:
         raise HTTPException(400, "Unsupported recurrence")
-
-    recurring_id = f"rec_{uuid.uuid4().hex[:12]}"
-    recurring = {
-        "recurring_id": recurring_id,
-        "group_id": body["group_id"],
-        "description": body["description"],
-        "amount": body["amount"],
-        "currency": body.get("currency", "USD"),
-        "category": body.get("category", "Others"),
-        "paid_by": body["paid_by"],
-        "split_type": body.get("split_type", "equal"),
-        "frequency": body.get("frequency", "monthly"),  # weekly, monthly, yearly
-        "next_due": body.get("next_due", datetime.now(timezone.utc).isoformat()),
-        "active": True,
-        "created_by": user["user_id"],
-        "created_at": datetime.now(timezone.utc)
-    }
+    try:
+        due = parse_due(body.get("next_due") or datetime.now(timezone.utc))
+    except (ValueError, TypeError, AttributeError):
+        raise HTTPException(400, "Invalid first due date")
+    if due < datetime.now(timezone.utc) - timedelta(days=1):
+        raise HTTPException(400, "First due date cannot be in the past")
+    split_type = body.get("split_type", "equal")
+    splits = validated_splits(amount, currency, split_type, body.get("splits", []), ids)
+    recurring = {"recurring_id": "rec_" + uuid.uuid4().hex, "group_id": group["group_id"], "description": description,
+                 "amount": amount, "currency": currency, "category": body.get("category", "Others"),
+                 "paid_by": body["paid_by"], "split_type": split_type, "splits": splits, "frequency": frequency,
+                 "next_due": due.isoformat(), "anchor_day": due.day, "anchor_month": due.month,
+                 "active": True, "created_by": user["user_id"], "created_at": datetime.now(timezone.utc)}
     await db.recurring_expenses.insert_one(recurring)
-
-    await add_activity(
-        "recurring_created", body["group_id"],
-        f"{user['name']} set up recurring expense: '{body['description']}' ({body.get('frequency', 'monthly')})",
-        user["user_id"], user["name"]
-    )
-
+    await add_activity("recurring_created", group["group_id"], f"{user['name']} scheduled '{description}' ({frequency})", user["user_id"], user["name"])
     return {k: v for k, v in recurring.items() if k != "_id"}
+
+def parse_due(value):
+    due = datetime.fromisoformat(value.replace("Z", "+00:00")) if isinstance(value, str) else value
+    if not isinstance(due, datetime):
+        raise ValueError("Invalid schedule date")
+    return due.replace(tzinfo=timezone.utc) if due.tzinfo is None else due.astimezone(timezone.utc)
+
+def next_occurrence(due, frequency, anchor_day, anchor_month=None):
+    if frequency in {"weekly", "fortnightly"}:
+        return due + timedelta(days=7 if frequency == "weekly" else 14)
+    if frequency == "monthly":
+        year, month = due.year + (due.month == 12), due.month % 12 + 1
+    elif frequency == "yearly":
+        year, month = due.year + 1, anchor_month or due.month
+    else:
+        raise ValueError("Unsupported recurrence")
+    return due.replace(year=year, month=month, day=min(anchor_day, calendar.monthrange(year, month)[1]))
+
+async def materialize_recurring(rec, now):
+    if not rec.get("active"):
+        raise HTTPException(409, "Schedule is inactive")
+    due = parse_due(rec["next_due"])
+    if due > now:
+        raise HTTPException(409, "Next expense is not due yet")
+    group = await db.groups.find_one({"group_id": rec["group_id"]}, {"_id": 0})
+    if not group:
+        raise HTTPException(404, "Group not found")
+    member_ids = [m["user_id"] for m in group["members"]]
+    if rec["paid_by"] not in member_ids:
+        raise HTTPException(409, "Schedule payer is no longer a member")
+    split_type = rec.get("split_type", "equal")
+    splits = validated_splits(rec["amount"], rec["currency"], split_type, rec.get("splits", []), member_ids)
+    expense_id = "exp_rec_" + hashlib.sha256((rec["recurring_id"] + ":" + due.isoformat()).encode()).hexdigest()
+    expense = {"expense_id": expense_id, "group_id": rec["group_id"], "description": rec["description"] + " (recurring)",
+               "amount": rec["amount"], "currency": rec["currency"], "category": rec["category"], "paid_by": rec["paid_by"],
+               "split_type": split_type, "splits": splits, "notes": "Scheduled recurring expense", "recurring_id": rec["recurring_id"],
+               "scheduled_for": due, "created_by": rec["created_by"], "created_at": due}
+    # Deterministic ID plus a unique index means retries/multiple workers cannot duplicate a due occurrence.
+    try:
+        inserted = await db.expenses.update_one({"expense_id": expense_id}, {"$setOnInsert": expense}, upsert=True)
+    except DuplicateKeyError:
+        inserted = None
+    following = next_occurrence(due, rec["frequency"], rec.get("anchor_day", due.day), rec.get("anchor_month", due.month))
+    await db.recurring_expenses.update_one({"recurring_id": rec["recurring_id"], "active": True, "next_due": rec["next_due"]},
+                                          {"$set": {"next_due": following.isoformat(), "anchor_day": rec.get("anchor_day", due.day), "anchor_month": rec.get("anchor_month", due.month), "last_generated_at": now}})
+    if inserted is not None and inserted.upserted_id:
+        creator = next((m["name"] for m in group["members"] if m["user_id"] == rec["created_by"]), "Schedule")
+        await add_activity("expense_added", rec["group_id"], f"Recurring expense: {rec['description']}", rec["created_by"], creator)
+    return expense
+
+async def recurring_worker():
+    while True:
+        try:
+            now = datetime.now(timezone.utc)
+            async for rec in db.recurring_expenses.find({"active": True}, {"_id": 0}):
+                try:
+                    # Limit per-cycle catch-up to one occurrence per schedule.
+                    if parse_due(rec["next_due"]) <= now:
+                        await materialize_recurring(rec, now)
+                except Exception:
+                    logger.warning("Recurring expense could not be generated: %s", rec.get("recurring_id"), exc_info=True)
+        except Exception:
+            logger.warning("Recurring worker iteration failed", exc_info=True)
+        await asyncio.sleep(60)
 
 @api_router.get("/recurring-expenses")
 async def list_recurring_expenses(request: Request, group_id: Optional[str] = None):
@@ -1523,44 +1586,13 @@ async def delete_recurring(recurring_id: str, request: Request):
 
 @api_router.post("/recurring-expenses/{recurring_id}/trigger")
 async def trigger_recurring(recurring_id: str, request: Request):
-    """Manually trigger a recurring expense to create an actual expense."""
     user = await get_current_user(request)
     rec = await db.recurring_expenses.find_one({"recurring_id": recurring_id}, {"_id": 0})
     if not rec:
-        raise HTTPException(status_code=404, detail="Recurring expense not found")
+        raise HTTPException(404, "Recurring expense not found")
     await require_group(rec["group_id"], user)
+    return await materialize_recurring(rec, datetime.now(timezone.utc))
 
-    group = await db.groups.find_one({"group_id": rec["group_id"]}, {"_id": 0})
-    if not group:
-        raise HTTPException(status_code=404, detail="Group not found")
-
-    expense_id = f"exp_{uuid.uuid4().hex[:12]}"
-    member_ids = [m["user_id"] for m in group["members"]]
-    share = round(rec["amount"] / len(member_ids), 2)
-    remainder = round(rec["amount"] - share * len(member_ids), 2)
-    splits = [{"user_id": mid, "amount": round(share + (remainder if i == 0 else 0), 2)} for i, mid in enumerate(member_ids)]
-
-    expense = {
-        "expense_id": expense_id, "group_id": rec["group_id"],
-        "description": f"{rec['description']} (recurring)", "amount": rec["amount"],
-        "currency": rec["currency"], "category": rec["category"],
-        "paid_by": rec["paid_by"], "split_type": "equal",
-        "splits": splits, "notes": f"Auto-generated from recurring: {recurring_id}",
-        "created_by": user["user_id"],
-        "created_at": datetime.now(timezone.utc)
-    }
-    await db.expenses.insert_one(expense)
-
-    payer_name = next((m["name"] for m in group["members"] if m["user_id"] == rec["paid_by"]), "Someone")
-    await add_activity(
-        "expense_added", rec["group_id"],
-        f"{payer_name} paid {rec['currency']} {rec['amount']:.2f} for '{rec['description']}' (recurring)",
-        user["user_id"], user["name"]
-    )
-
-    return {k: v for k, v in expense.items() if k != "_id"}
-
-# ─── SEARCH & FILTER ─────────────────────────────────────
 @api_router.get("/expenses/search/all")
 async def search_expenses(request: Request, q: str = "", category: str = "", min_amount: float = 0, max_amount: float = 999999):
     user = await get_current_user(request)
@@ -1837,8 +1869,18 @@ async def startup():
     await db.group_invites.create_index("invite_code", unique=True)
     await db.expense_comments.create_index("expense_id")
     await db.phone_otps.create_index("phone_number")
+    if os.getenv("RUN_RECURRING_WORKER", "true").lower() == "true":
+        app.state.recurring_task = asyncio.create_task(recurring_worker())
     logger.info("Splitwisely API started. Indexes created.")
 
 @app.on_event("shutdown")
 async def shutdown_db_client():
+    task = getattr(app.state, 'recurring_task', None)
+    if task:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+    await push_client.aclose()
     client.close()
