@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, ScrollView,
-  ActivityIndicator, Alert, TextInput, KeyboardAvoidingView, Platform
+  ActivityIndicator, Alert, TextInput, KeyboardAvoidingView, Platform, Image
 } from 'react-native';
 import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
+import * as ImagePicker from 'expo-image-picker';
 import { Feather } from '@expo/vector-icons';
 import { useAuth } from '../../src/context/AuthContext';
 import { api } from '../../src/utils/api';
@@ -40,6 +41,8 @@ export default function ExpenseDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { user } = useAuth();
   const router = useRouter();
+  const [receipt,setReceipt]=useState<string|null>(null);
+  const [receiptBusy,setReceiptBusy]=useState(false);
   const [expense, setExpense] = useState<ExpenseDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState(false);
@@ -64,6 +67,7 @@ export default function ExpenseDetailScreen() {
         api.get(`/api/expenses/${id}/history`),
       ]);
       setExpense(data);
+      api.get('/api/expenses/'+id+'/receipt').then(r=>setReceipt('data:'+r.mime+';base64,'+r.image_base64)).catch(()=>setReceipt(null));
       setComments(cmts);
       setHistory(revisions);
       setEditDesc(data.description);
@@ -102,6 +106,17 @@ export default function ExpenseDetailScreen() {
     }
   };
 
+  async function attachReceipt(){
+    if(receiptBusy)return;setReceiptBusy(true);
+    try{
+      const permission=await ImagePicker.requestMediaLibraryPermissionsAsync();if(!permission.granted)throw new Error('Photo access is required');
+      const result=await ImagePicker.launchImageLibraryAsync({mediaTypes:['images'],base64:true,quality:0.4});
+      if(result.canceled)return;
+      const encoded=result.assets[0]?.base64;if(!encoded||encoded.length>2800000)throw new Error('Choose a JPEG or PNG image under 2 MB');
+      await api.put('/api/expenses/'+id+'/receipt',{image_base64:encoded});const saved=await api.get('/api/expenses/'+id+'/receipt');setReceipt('data:'+saved.mime+';base64,'+saved.image_base64);
+    }catch(e:any){Alert.alert('Receipt attachment failed',e.message);}finally{setReceiptBusy(false);}
+  }
+  async function removeReceipt(){try{await api.delete('/api/expenses/'+id+'/receipt');setReceipt(null);}catch(e:any){Alert.alert('Unable to remove receipt',e.message);}}
   const handleDelete = () => {
     Alert.alert('Delete Expense', 'You can restore this expense from group transaction history.', [
       { text: 'Cancel', style: 'cancel' },
@@ -274,6 +289,11 @@ export default function ExpenseDetailScreen() {
           {history.length > 0 && <View style={styles.section}><Text style={styles.sectionTitle}>CHANGE HISTORY</Text>
             {history.map((event,index)=><View key={index} style={{paddingVertical:10,borderBottomWidth:1,borderColor:Colors.border}}><Text style={{color:Colors.textPrimary,fontWeight:'600'}}>{event.user_name} · {event.action}</Text><Text style={{color:Colors.textSecondary}}>{new Date(event.at).toLocaleString()}</Text><Text style={{color:Colors.textSecondary}}>Previous amount: {event.before.currency} {event.before.amount}</Text></View>)}
           </View>}
+          <View style={styles.section}><Text style={styles.sectionTitle}>RECEIPT ATTACHMENT</Text>
+            {receipt?<Image source={{uri:receipt}} style={{width:'100%',height:260,borderRadius:12}} resizeMode="contain"/>:<Text style={styles.notesText}>No receipt attached.</Text>}
+            <TouchableOpacity disabled={receiptBusy} onPress={attachReceipt} style={{padding:12}}><Text style={{color:Colors.primaryDark,fontWeight:'700'}}>{receiptBusy?'Uploading…':receipt?'Replace receipt':'Attach receipt image'}</Text></TouchableOpacity>
+            {receipt&&<TouchableOpacity onPress={()=>Alert.alert('Remove receipt?','The attachment will be deleted.',[{text:'Cancel'},{text:'Remove',style:'destructive',onPress:removeReceipt}])}><Text style={{color:Colors.danger}}>Remove receipt</Text></TouchableOpacity>}
+          </View>
           {/* Comments Section */}
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>COMMENTS ({comments.length})</Text>
