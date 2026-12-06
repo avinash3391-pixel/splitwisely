@@ -27,14 +27,14 @@ const SPLIT_TYPES = [
 export default function AddExpenseScreen() {
   const { user } = useAuth();
   const router = useRouter();
-  const params = useLocalSearchParams<{ groupId?: string; groupName?: string }>();
+  const params = useLocalSearchParams<{ groupId?: string; groupName?: string; prefillAmount?: string; prefillDescription?: string; prefillCategory?: string; prefillCurrency?: string }>();
 
   const [groups, setGroups] = useState<Group[]>([]);
   const [selectedGroupId, setSelectedGroupId] = useState(params.groupId || '');
-  const [description, setDescription] = useState('');
-  const [amount, setAmount] = useState('');
-  const [currency, setCurrency] = useState(user?.default_currency || 'USD');
-  const [category, setCategory] = useState('Others');
+  const [description, setDescription] = useState(params.prefillDescription || '');
+  const [amount, setAmount] = useState(params.prefillAmount || '');
+  const [currency, setCurrency] = useState(params.prefillCurrency || user?.default_currency || 'USD');
+  const [category, setCategory] = useState(CATEGORIES.includes(params.prefillCategory || '') ? params.prefillCategory! : 'Others');
   const [paidBy, setPaidBy] = useState(user?.user_id || '');
   const [multiPayer, setMultiPayer] = useState(false);
   const [payerAmounts, setPayerAmounts] = useState<Record<string,string>>({});
@@ -65,7 +65,7 @@ export default function AddExpenseScreen() {
   const selectedGroup = groups.find(g => g.group_id === selectedGroupId);
 
   const aiCategorize = async () => {
-    if (!description.trim()) return;
+    if (!description.trim() || category !== 'Others') return;
     setCategorizing(true);
     try {
       const result = await api.post('/api/ai/categorize', { description });
@@ -138,8 +138,8 @@ export default function AddExpenseScreen() {
         splits,
       });
       router.back();
-    } catch (e) {
-      Alert.alert('Error', 'Failed to add expense');
+    } catch (e:any) {
+      Alert.alert('Could not save expense', e.message || 'Please try again');
     } finally {
       setLoading(false);
     }
