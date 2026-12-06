@@ -12,7 +12,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { UserBalance, Activity } from '../../src/types';
 
 export default function DashboardScreen() {
-  const { user } = useAuth();
+  const { user, offline } = useAuth();
   const router = useRouter();
   const [balance, setBalance] = useState<UserBalance | null>(null);
   const [selectedCurrency, setSelectedCurrency] = useState('');
@@ -110,11 +110,12 @@ export default function DashboardScreen() {
         {currencyRows.length > 1 && <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{marginBottom: 12}}>
           {currencyRows.map(row => <TouchableOpacity key={row.currency} accessibilityRole="button" accessibilityState={{selected: activeBalance?.currency === row.currency}} onPress={() => setSelectedCurrency(row.currency)} style={{padding: 10, marginRight: 8, borderRadius: 8, backgroundColor: activeBalance?.currency === row.currency ? Colors.primaryLight : Colors.background}}><Text style={{color: Colors.textPrimary, fontWeight: '600'}}>{row.currency}</Text></TouchableOpacity>)}
         </ScrollView>}
+        {offline&&<View style={{padding:12,backgroundColor:Colors.warningLight,borderRadius:10,marginBottom:12}}><Text style={{color:Colors.textPrimary,fontWeight:'600'}}>Offline · balances may be out of date. New expenses will sync later.</Text></View>}
         {/* Balance Card */}
         <View style={styles.balanceCard}>
           <Text style={styles.balanceLabel}>OVERALL BALANCE · {activeBalance?.currency || user?.default_currency || 'USD'}</Text>
           <Text style={styles.balanceAmount}>
-            {(activeBalance?.net_balance || 0) >= 0 ? '+' : '-'}{currencySymbol}{formatAmount(activeBalance?.net_balance || 0)}
+            {!activeBalance?'Unavailable':((activeBalance.net_balance||0)>=0?'+':'-')+currencySymbol+formatAmount(activeBalance.net_balance||0)}
           </Text>
           <View style={styles.balanceRow}>
             <View style={styles.balanceItem}>
@@ -122,7 +123,7 @@ export default function DashboardScreen() {
               <View>
                 <Text style={styles.balanceItemLabel}>You are owed</Text>
                 <Text style={styles.balanceItemAmount}>
-                  {currencySymbol}{formatAmount(activeBalance?.total_owed || 0)}
+                  {activeBalance?currencySymbol+formatAmount(activeBalance.total_owed||0):'—'}
                 </Text>
               </View>
             </View>
@@ -131,7 +132,7 @@ export default function DashboardScreen() {
               <View>
                 <Text style={styles.balanceItemLabel}>You owe</Text>
                 <Text style={styles.balanceItemAmount}>
-                  {currencySymbol}{formatAmount(activeBalance?.total_owe || 0)}
+                  {activeBalance?currencySymbol+formatAmount(activeBalance.total_owe||0):'—'}
                 </Text>
               </View>
             </View>
