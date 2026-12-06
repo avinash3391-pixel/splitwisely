@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback } fr
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
+import Constants from 'expo-constants';
 import { api } from '../utils/api';
 import { User } from '../types';
 
@@ -29,12 +30,15 @@ async function registerForPushNotifications(user_id: string) {
     const { status } = await Notifications.requestPermissionsAsync();
     if (status !== 'granted') return;
     
-    const tokenResp = await Notifications.getDevicePushTokenAsync();
+    const projectId = process.env.EXPO_PUBLIC_EAS_PROJECT_ID || Constants.easConfig?.projectId || Constants.expoConfig?.extra?.eas?.projectId;
+    if (!projectId) return;
+    const tokenResp = await Notifications.getExpoPushTokenAsync({projectId});
     await api.post('/api/register-push', {
       user_id,
       platform: Platform.OS,
       device_token: tokenResp.data,
     });
+    await AsyncStorage.setItem('expo_push_device_token',tokenResp.data);
   } catch (e) {
     console.warn('Push registration failed:', e);
   }
@@ -74,7 +78,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const logout = async () => {
     try {
+      const deviceToken=await AsyncStorage.getItem('expo_push_device_token');
+      if(deviceToken) await api.post('/api/unregister-push',{device_token:deviceToken}).catch(()=>{});
       await api.post('/api/auth/logout', {});
+      await AsyncStorage.removeItem('expo_push_device_token');
     } catch {}
     await AsyncStorage.removeItem('auth_token');
     setUser(null);
