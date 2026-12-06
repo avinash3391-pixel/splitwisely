@@ -7,6 +7,7 @@ import { useRouter, useRootNavigationState } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { useAuth } from '../src/context/AuthContext';
 import { api } from '../src/utils/api';
+import { postLoginRoute } from '../src/utils/invites';
 import { Colors, Spacing, BorderRadius } from '../src/utils/colors';
 import * as WebBrowser from 'expo-web-browser';
 import * as Linking from 'expo-linking';
@@ -31,8 +32,8 @@ export default function LoginScreen() {
     if (user && !hasNavigated.current) {
       hasNavigated.current = true;
       // Use setTimeout to avoid navigation during render
-      setTimeout(() => {
-        router.replace('/(tabs)');
+      setTimeout(async () => {
+        router.replace(await postLoginRoute() as any);
       }, 0);
     }
     // Reset flag when user logs out
@@ -48,7 +49,7 @@ export default function LoginScreen() {
     try {
       const data = await api.post('/api/auth/google-session', { session_id: sessionId });
       await login(data.token, { user_id: data.user_id, email: data.email, name: data.name });
-      router.replace('/(tabs)');
+      router.replace(await postLoginRoute() as any);
     } catch (e: any) {
       callbackProcessed.current = false;
       Alert.alert('Error', 'Google sign-in failed. Please try again.');
@@ -162,7 +163,7 @@ export default function LoginScreen() {
     try {
       const data = await api.post('/api/auth/login', { email, password });
       await login(data.token, { user_id: data.user_id, email: data.email, name: data.name });
-      router.replace('/(tabs)');
+      router.replace(await postLoginRoute() as any);
     } catch (e: any) {
       Alert.alert('Error', 'Invalid email or password');
     } finally {
