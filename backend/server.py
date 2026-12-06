@@ -2104,9 +2104,16 @@ def validate_receipt_items(items,amount,currency,splits,member_ids):
     result=[]
     for item in items:
         if not isinstance(item,dict) or not isinstance(item.get("name"),str) or not item["name"].strip(): raise HTTPException(400,"Item name required")
-        parts=validated_splits(item.get("amount"),currency,"equal",[{"user_id":uid} for uid in item.get("participants",[])],member_ids)
-        for part in parts: totals[part["user_id"]]=totals.get(part["user_id"],0)+amount_units(part["amount"],currency,False)
-        result.append({"name":item["name"][:200],"amount":units_amount(amount_units(item["amount"],currency),currency),"participants":[p["user_id"] for p in parts]})
+        participants=item.get("participants")
+        if not isinstance(participants,list) or not participants: raise HTTPException(400,"Item participants required")
+        try:
+            value=Decimal(str(item.get("amount")))
+            if not value.is_finite() or not value: raise ValueError()
+        except (ValueError,InvalidOperation): raise HTTPException(400,"Invalid item amount")
+        sign=-1 if value<0 else 1
+        parts=validated_splits(abs(value),currency,"equal",[{"user_id":uid} for uid in participants],member_ids)
+        for part in parts: totals[part["user_id"]]=totals.get(part["user_id"],0)+sign*amount_units(part["amount"],currency,False)
+        result.append({"name":item["name"][:200],"amount":sign*units_amount(amount_units(abs(value),currency),currency),"participants":[p["user_id"] for p in parts]})
     expected={p["user_id"]:amount_units(p["amount"],currency,False) for p in splits}
     if {k:v for k,v in totals.items() if v}!={k:v for k,v in expected.items() if v} or sum(totals.values())!=amount_units(amount,currency):
         raise HTTPException(400,"Item allocations must reconcile with expense splits")
