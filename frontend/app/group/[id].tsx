@@ -291,7 +291,7 @@ export default function GroupDetailScreen() {
                   <View style={styles.expenseInfo}>
                     <Text style={styles.expenseDesc}>{expense.description}</Text>
                     <Text style={styles.expenseMeta}>
-                      {getMemberName(expense.paid_by)} paid · {formatDate(expense.created_at)}
+                      {(expense.payments?.length || 0) > 1 ? 'Multiple people' : getMemberName(expense.paid_by)} paid · {formatDate(expense.created_at)}
                     </Text>
                   </View>
                   <View style={styles.expenseAmountContainer}>
