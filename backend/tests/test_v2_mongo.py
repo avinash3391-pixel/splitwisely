@@ -135,8 +135,22 @@ async def test_multi_user_expense_invite_friend_and_recurring_workflows(monkeypa
             await req("GET","/auth/me",d["token"],expected=401)
             assert (await server.db.users.find_one({"user_id":d["user_id"]}))["email"]==""
             assert len(await req("GET","/currencies"))>100
+            quote_id=uuid.uuid4().hex
+            await server.db.fx_quotes.insert_one({"quote_id":quote_id,"user_id":aid,"from":"USD","to":"INR","amount":10,"converted_amount":800,"date":"2026-01-10","rate":"80","expires_at":datetime.now(timezone.utc)+timedelta(days=1)})
+            fx_payload={"group_id":gid,"description":"Historical conversion","amount":800,"currency":"INR","paid_by":aid,"expense_date":"2026-01-10","fx_quote_id":quote_id}
+            await req("POST","/expenses",bt,fx_payload,expected=400)
+            await req("POST","/expenses",at,{**fx_payload,"amount":801},expected=400)
+            fx=await req("POST","/expenses",at,fx_payload)
+            assert fx["fx_conversion"]["amount"]==10 and fx["fx_conversion"]["rate"]=="80"
+            await req("PUT",f"/expenses/{fx['expense_id']}",at,{"amount":900},expected=400)
             from audit_database import audit
             assert (await audit(server.db))["status"]=="passed"
+            from migrate_v2 import migrate
+            dry=await migrate(server.db)
+            assert dry["status"]=="dry_run"
+            applied=await migrate(server.db,True)
+            assert applied["status"]=="applied" and applied["post_audit"]["status"]=="passed"
+            assert (await migrate(server.db))["changes"]["expenses"]==0
     finally:
         await connection.drop_database(database_name)
         connection.close()
