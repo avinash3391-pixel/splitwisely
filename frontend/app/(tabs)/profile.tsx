@@ -179,6 +179,7 @@ export default function ProfileScreen() {
           </View>
         </View>
 
+        <TouchableOpacity onPress={()=>router.push('/account-settings' as any)} style={styles.settingCard}><Text style={styles.settingLabel}>Privacy, preferences & data export</Text></TouchableOpacity>
         {/* Actions */}
         {editing ? (
           <View style={styles.editActions}>
