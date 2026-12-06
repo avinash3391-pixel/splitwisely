@@ -249,6 +249,7 @@ export default function GroupDetailScreen() {
         <TouchableOpacity accessibilityRole="button" onPress={()=>router.push({pathname:'/group-history' as any,params:{groupId:id}})} style={{padding:14,flexDirection:'row',alignItems:'center',gap:8,marginBottom:12,borderRadius:10,backgroundColor:Colors.surface}}>
           <Feather name="clock" size={18} color={Colors.primaryDark}/><Text style={{color:Colors.textPrimary,fontWeight:'600',flex:1}}>Transaction history & restore</Text><Feather name="chevron-right" size={18} color={Colors.secondary}/>
         </TouchableOpacity>
+        <TouchableOpacity accessibilityRole="button" onPress={()=>router.push({pathname:'/group-settings' as any,params:{groupId:id}})} style={{padding:14,backgroundColor:Colors.surface,borderRadius:10,marginBottom:12}}><Text style={{color:Colors.primaryDark,fontWeight:'700'}}>Group settings & exports</Text></TouchableOpacity>
         {/* Tab Toggle */}
         <View style={styles.tabRow}>
           <TouchableOpacity
