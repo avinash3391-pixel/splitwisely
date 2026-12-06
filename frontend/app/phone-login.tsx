@@ -7,6 +7,7 @@ import { useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { useAuth } from '../src/context/AuthContext';
 import { api } from '../src/utils/api';
+import { postLoginRoute } from '../src/utils/invites';
 import { Colors, Spacing, BorderRadius } from '../src/utils/colors';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -95,7 +96,7 @@ export default function PhoneLoginScreen() {
         name: data.name,
         phone_number: data.phone_number
       });
-      router.replace('/(tabs)');
+      router.replace(await postLoginRoute() as any);
     } catch (e: any) {
       Alert.alert('Error', e.message || 'Invalid OTP');
       setOtp(['', '', '', '', '', '']);
