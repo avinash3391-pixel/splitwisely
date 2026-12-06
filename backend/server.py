@@ -121,6 +121,7 @@ class ExpenseCreate(BaseModel):
     currency: str = "USD"
     category: str = "General"
     paid_by: str
+    payments: List[Dict] = Field(default_factory=list)
     split_type: str = "equal"
     splits: List[Dict] = []
     notes: str = ""
@@ -212,6 +213,22 @@ def amount_units(value, currency: str = "USD", positive: bool = True) -> int:
         return int(units)
     except (InvalidOperation, ValueError, TypeError, OverflowError):
         raise HTTPException(400, "Invalid amount or currency precision")
+
+def validated_payments(amount, currency, paid_by, payments, member_ids):
+    total = amount_units(amount, currency)
+    if not payments:
+        if paid_by not in member_ids:
+            raise HTTPException(400, "Payer must be a group member")
+        return [{"user_id": paid_by, "amount": units_amount(total, currency)}]
+    if not isinstance(payments, list) or not all(isinstance(p, dict) for p in payments):
+        raise HTTPException(400, "Invalid payments")
+    ids = [p.get("user_id") for p in payments]
+    if any(not isinstance(uid, str) or uid not in member_ids for uid in ids) or len(set(ids)) != len(ids):
+        raise HTTPException(400, "Payers must be unique group members")
+    parts = [amount_units(p.get("amount"), currency, positive=False) for p in payments]
+    if sum(parts) != total:
+        raise HTTPException(400, "Payments must add up to expense amount")
+    return [{"user_id": uid, "amount": units_amount(n, currency)} for uid, n in zip(ids, parts) if n > 0]
 
 def units_amount(units: int, currency: str) -> float:
     return units / (1 if currency in {"JPY", "KRW"} else 100)
@@ -900,8 +917,7 @@ async def create_expense(data: ExpenseCreate, request: Request):
     member_ids = [m["user_id"] for m in group["members"]]
 
     await require_group(data.group_id, user)
-    if data.paid_by not in member_ids:
-        raise HTTPException(400, "Payer must be a group member")
+    payments = validated_payments(data.amount, data.currency, data.paid_by, data.payments, member_ids)
     if not data.description.strip():
         raise HTTPException(400, "Description required")
     splits = validated_splits(data.amount, data.currency, data.split_type, data.splits, member_ids)
@@ -910,14 +926,14 @@ async def create_expense(data: ExpenseCreate, request: Request):
         "expense_id": expense_id, "group_id": data.group_id,
         "description": data.description, "amount": data.amount,
         "currency": data.currency, "category": data.category,
-        "paid_by": data.paid_by, "split_type": data.split_type,
+        "paid_by": payments[0]["user_id"], "payments": payments, "split_type": data.split_type,
         "splits": splits, "notes": data.notes,
         "created_by": user["user_id"],
         "created_at": datetime.now(timezone.utc)
     }
     await db.expenses.insert_one(expense)
 
-    payer_name = next((m["name"] for m in group["members"] if m["user_id"] == data.paid_by), "Someone")
+    payer_name = "Multiple people" if len(payments) > 1 else next((m["name"] for m in group["members"] if m["user_id"] == payments[0]["user_id"]), "Someone")
     await add_activity(
         "expense_added", data.group_id,
         f"{payer_name} paid {data.currency} {data.amount:.2f} for '{data.description}'",
@@ -1029,13 +1045,13 @@ async def compute_currency_balances(group_ids: List[str]) -> dict:
     def add(gid, currency, uid, amount):
         net = nets[gid].setdefault(currency, {})
         net[uid] = net.get(uid, 0) + amount
-    async for exp in db.expenses.find({"group_id": {"$in": group_ids}}, {"_id": 0}):
+    async for exp in db.expenses.find({"group_id": {"$in": group_ids}, "deleted_at": {"$exists": False}}, {"_id": 0}):
         currency = exp.get("currency", "USD")
+        payments = exp.get("payments") or [{"user_id": exp["paid_by"], "amount": exp.get("amount", sum(part["amount"] for part in exp["splits"]))}]
+        for payment in payments:
+            add(exp["group_id"], currency, payment["user_id"], ledger_cents(payment["amount"]))
         for split in exp["splits"]:
-            if split["user_id"] != exp["paid_by"]:
-                units = ledger_cents(split["amount"])
-                add(exp["group_id"], currency, split["user_id"], -units)
-                add(exp["group_id"], currency, exp["paid_by"], units)
+            add(exp["group_id"], currency, split["user_id"], -ledger_cents(split["amount"]))
     async for stl in db.settlements.find({"group_id": {"$in": group_ids}}, {"_id": 0}):
         currency = stl.get("currency", "USD")
         units = ledger_cents(stl["amount"])
@@ -1359,6 +1375,7 @@ async def get_expense_detail(expense_id: str, request: Request):
     group = await db.groups.find_one({"group_id": expense["group_id"]}, {"_id": 0})
     member_map = {m["user_id"]: m["name"] for m in group["members"]} if group else {}
     expense["paid_by_name"] = member_map.get(expense["paid_by"], "Unknown")
+    expense["payments"] = [{**p, "name": member_map.get(p["user_id"], "Unknown")} for p in expense.get("payments", [])]
     expense["group_name"] = group["name"] if group else "Unknown"
     for split in expense.get("splits", []):
         split["name"] = member_map.get(split["user_id"], "Unknown")
@@ -1385,16 +1402,22 @@ async def update_expense(expense_id: str, request: Request):
     amount_units(amount, currency)
     if not str(update.get("description", expense["description"])).strip():
         raise HTTPException(400, "Description required")
-    if any(k in body for k in ("amount", "currency", "split_type", "splits", "paid_by")):
+    if any(k in body for k in ("amount", "currency", "split_type", "splits", "paid_by", "payments")):
         split_type = body.get("split_type", expense["split_type"])
         payer = body.get("paid_by", expense["paid_by"])
         member_ids = [m["user_id"] for m in group["members"]]
-        if payer not in member_ids:
-            raise HTTPException(400, "Invalid payer")
+        old_payments = expense.get("payments", [])
+        if "payments" in body:
+            raw_payments = body["payments"]
+        elif len(old_payments) > 1:
+            raw_payments = old_payments
+        else:
+            raw_payments = []
+        payments = validated_payments(amount, currency, payer, raw_payments, member_ids)
         raw = body.get("splits", expense["splits"])
         if split_type == "exact" and "splits" not in body and amount != expense["amount"]:
             raise HTTPException(400, "Provide updated exact splits")
-        update.update({"split_type": split_type, "paid_by": payer, "splits": validated_splits(amount, currency, split_type, raw, member_ids)})
+        update.update({"split_type": split_type, "paid_by": payments[0]["user_id"], "payments": payments, "splits": validated_splits(amount, currency, split_type, raw, member_ids)})
 
     if update:
         await db.expenses.update_one({"expense_id": expense_id}, {"$set": update})
