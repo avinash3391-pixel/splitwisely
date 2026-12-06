@@ -4,6 +4,7 @@ import {
   TextInput, Alert, ActivityIndicator, KeyboardAvoidingView, Platform
 } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
+import * as Linking from 'expo-linking';
 import { Feather } from '@expo/vector-icons';
 import { useAuth } from '../src/context/AuthContext';
 import { api } from '../src/utils/api';
@@ -21,7 +22,7 @@ export default function SettleUpScreen() {
   const [fromUser, setFromUser] = useState(user?.user_id || '');
   const [toUser, setToUser] = useState('');
   const [amount, setAmount] = useState('');
-  const [currency, setCurrency] = useState('USD');
+  const [currency, setCurrency] = useState(user?.default_currency || 'USD');
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
@@ -42,6 +43,15 @@ export default function SettleUpScreen() {
 
   const selectedGroup = groups.find(g => g.group_id === selectedGroupId);
 
+  async function openUpi(){
+    if(currency!=='INR'||fromUser!==user?.user_id||!toUser||!Number.isFinite(Number(amount))||Number(amount)<=0){Alert.alert('UPI payment','Select an INR payment from your account to another member.');return;}
+    try{
+      const recipient=await api.get('/api/groups/'+selectedGroupId+'/payment-address/'+toUser);
+      if(!recipient.upi_id){Alert.alert('UPI unavailable','The recipient has not added a UPI address.');return;}
+      const uri='upi://pay?pa='+encodeURIComponent(recipient.upi_id)+'&pn='+encodeURIComponent(recipient.name)+'&am='+encodeURIComponent(Number(amount).toFixed(2))+'&cu=INR';
+      Alert.alert('Verify recipient','Confirm '+recipient.upi_id+' in your UPI app. Record payment here only after it succeeds.',[{text:'Cancel',style:'cancel'},{text:'Open UPI app',onPress:()=>Linking.openURL(uri).catch(()=>Alert.alert('No UPI app available'))}]);
+    }catch(e:any){Alert.alert('UPI unavailable',e.message);}
+  }
   const handleSubmit = async () => {
     if (!selectedGroupId) { Alert.alert('Error', 'Select a group'); return; }
     if (!toUser) { Alert.alert('Error', 'Select who you are paying'); return; }
@@ -88,6 +98,7 @@ export default function SettleUpScreen() {
         </View>
 
         <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
+          {currency==='INR' && Platform.OS!=='web' && <TouchableOpacity onPress={openUpi} style={{padding:16,backgroundColor:Colors.primaryLight,borderRadius:12,marginVertical:12}}><Text style={{fontWeight:'700',color:Colors.primaryDark}}>Pay using UPI app</Text><Text style={{color:Colors.textSecondary}}>External payment · record only after confirmation</Text></TouchableOpacity>}
           {/* Amount */}
           <View style={styles.amountSection}>
             <Text style={styles.currencyLabel}>{currency}</Text>
