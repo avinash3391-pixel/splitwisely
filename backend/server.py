@@ -1626,38 +1626,23 @@ async def update_expense(expense_id: str, request: Request):
 async def send_reminder(request: Request):
     user = await get_current_user(request)
     body = await request.json()
-    to_user_id = body.get("to_user_id")
-    group_id = body.get("group_id")
-    amount = body.get("amount", 0)
+    to_user_id, group_id = body.get("to_user_id"), body.get("group_id")
     group = await require_group(group_id, user)
-    if to_user_id == user["user_id"] or to_user_id not in {m["user_id"] for m in group["members"]}:
-        raise HTTPException(400, "Recipient must be another group member")
-    amount_units(amount)
-
-    to_user = await db.users.find_one({"user_id": to_user_id}, {"_id": 0, "password_hash": 0})
-    if not to_user:
-        raise HTTPException(status_code=404, detail="User not found")
-
-    reminder = {
-        "reminder_id": f"rem_{uuid.uuid4().hex[:12]}",
-        "from_user": user["user_id"],
-        "from_name": user["name"],
-        "to_user": to_user_id,
-        "to_name": to_user["name"],
-        "group_id": group_id,
-        "amount": amount,
-        "status": "sent",
-        "created_at": datetime.now(timezone.utc)
-    }
+    currency = body.get("currency", user.get("default_currency", "USD"))
+    units = amount_units(body.get("amount"), currency)
+    balances = (await compute_currency_balances([group_id]))[group_id].get(currency, {})
+    due = next((d["amount"] for d in simplify_debts(balances) if d["from_user"] == to_user_id and d["to_user"] == user["user_id"]), 0)
+    if not due or units > amount_units(due, currency):
+        raise HTTPException(400, "Reminder must match an outstanding payment")
+    amount = units_amount(units, currency)
+    count = await send_push([to_user_id], {"title": "Payment reminder", "message": f"{user['name']} requested {currency} {amount:.2f} in '{group['name']}'", "action_url": "/group/" + group_id}, f"reminder:{group_id}:{user['user_id']}:{datetime.now(timezone.utc).strftime('%Y%m%d%H')}")
+    if not count:
+        return {"status": "already_reminded", "message": "Already reminded this hour"}
+    reminder = {"reminder_id": "rem_" + uuid.uuid4().hex, "from_user": user["user_id"], "from_name": user["name"], "to_user": to_user_id,
+                "to_name": next(m["name"] for m in group["members"] if m["user_id"] == to_user_id), "group_id": group_id, "amount": amount, "currency": currency,
+                "status": "in_app_created", "created_at": datetime.now(timezone.utc)}
     await db.reminders.insert_one(reminder)
-
-    await add_activity(
-        "reminder_sent", group_id,
-        f"{user['name']} reminded {to_user['name']} about ${amount:.2f}",
-        user["user_id"], user["name"]
-    )
-
-    return {k: v for k, v in reminder.items() if k != "_id"}
+    return {k: v for k,v in reminder.items() if k != "_id"}
 
 @api_router.get("/reminders")
 async def get_reminders(request: Request):
@@ -1957,67 +1942,57 @@ app.add_middleware(
 # ─── CURRENCY CONVERSION ──────────────────────────────────
 @api_router.get("/currency/rates")
 async def get_exchange_rates():
-    """Get current exchange rates (refreshes every hour)"""
-    global exchange_rates_cache
-    
+    """Explicitly configured FX provider. Never substitute invented rates."""
     now = datetime.now(timezone.utc)
-    cache_age = (now - exchange_rates_cache["last_updated"]).total_seconds() if exchange_rates_cache["last_updated"] else float('inf')
-    
-    # Refresh if cache is older than 1 hour
-    if cache_age > 3600:
-        try:
-            async with httpx.AsyncClient() as client:
-                # Using exchangerate.host free API (no key required)
-                resp = await client.get("https://api.exchangerate.host/latest?base=USD", timeout=10)
-                if resp.status_code == 200:
-                    data = resp.json()
-                    exchange_rates_cache["rates"] = data.get("rates", {})
-                    exchange_rates_cache["last_updated"] = now
-                    exchange_rates_cache["base"] = "USD"
-        except Exception as e:
-            logger.error(f"Failed to fetch exchange rates: {e}")
-            # Return cached data if available, or default rates
-            if not exchange_rates_cache["rates"]:
-                exchange_rates_cache["rates"] = {
-                    "USD": 1.0, "EUR": 0.92, "GBP": 0.79, "INR": 83.0,
-                    "JPY": 149.0, "CAD": 1.36, "AUD": 1.53, "CNY": 7.24
-                }
-                exchange_rates_cache["last_updated"] = now
-    
-    return {
-        "base": exchange_rates_cache["base"],
-        "rates": exchange_rates_cache["rates"],
-        "last_updated": exchange_rates_cache["last_updated"].isoformat() if exchange_rates_cache["last_updated"] else None
-    }
+    cached = exchange_rates_cache["last_updated"]
+    if cached and (now - cached).total_seconds() < 3600 and exchange_rates_cache["rates"]:
+        return {"base": "USD", "rates": exchange_rates_cache["rates"], "last_updated": cached.isoformat(), "stale": False}
+    url = os.getenv("FX_RATES_URL", "")
+    if not url or not url.startswith("https://"):
+        raise HTTPException(503, "Currency conversion provider is not configured")
+    try:
+        async with httpx.AsyncClient(timeout=10) as fx_client:
+            result = await fx_client.get(url)
+            result.raise_for_status()
+        data = result.json()
+        if data.get("result") == "error" or data.get("success") is False or data.get("base_code", data.get("base", "USD")) != "USD":
+            raise ValueError("Invalid FX response")
+        rates = {}
+        for key, value in data.get("conversion_rates", data.get("rates", {})).items():
+            rate = Decimal(str(value))
+            if rate.is_finite() and rate > 0:
+                rates[key] = float(rate)
+        if len(rates) < 2:
+            raise ValueError("No usable FX rates")
+        rates["USD"] = 1.0
+        exchange_rates_cache.update({"rates": rates, "base": "USD", "last_updated": now})
+        return {"base": "USD", "rates": rates, "last_updated": now.isoformat(), "stale": False}
+    except Exception:
+        if cached and exchange_rates_cache["rates"]:
+            return {"base": "USD", "rates": exchange_rates_cache["rates"], "last_updated": cached.isoformat(), "stale": True}
+        raise HTTPException(503, "Exchange rates are unavailable")
 
 @api_router.post("/currency/convert")
 async def convert_currency(request: Request):
-    """Convert amount between currencies"""
+    await get_current_user(request)
     body = await request.json()
-    amount = body.get("amount", 0)
-    from_currency = body.get("from", "USD").upper()
-    to_currency = body.get("to", "USD").upper()
-    
-    # Get rates
+    source = str(body.get("from", "USD")).upper()
+    target = str(body.get("to", "USD")).upper()
+    amount = units_amount(amount_units(body.get("amount"), source, positive=False), source)
+    if source == target:
+        return {"original_amount": amount, "from_currency": source, "to_currency": target, "converted_amount": amount, "rate": 1, "stale": False}
     rates_data = await get_exchange_rates()
+    if rates_data["stale"]:
+        raise HTTPException(503, "Exchange rates are stale; retry when rates refresh")
     rates = rates_data["rates"]
-    
-    if from_currency not in rates or to_currency not in rates:
-        raise HTTPException(status_code=400, detail=f"Unsupported currency")
-    
-    # Convert through USD
-    amount_in_usd = amount / rates.get(from_currency, 1)
-    converted = amount_in_usd * rates.get(to_currency, 1)
-    
-    return {
-        "original_amount": amount,
-        "from_currency": from_currency,
-        "to_currency": to_currency,
-        "converted_amount": round(converted, 2),
-        "rate": round(rates.get(to_currency, 1) / rates.get(from_currency, 1), 6)
-    }
+    if source not in rates or target not in rates:
+        raise HTTPException(400, "Unsupported currency pair")
+    rate = Decimal(str(rates[target])) / Decimal(str(rates[source]))
+    scale = Decimal("1") if target in {"JPY", "KRW"} else Decimal("0.01")
+    converted = (Decimal(str(amount)) * rate).quantize(scale)
+    return {"original_amount": amount, "from_currency": source, "to_currency": target, "converted_amount": float(converted),
+            "rate": float(rate), "last_updated": rates_data["last_updated"], "stale": False}
 
-# ─── EXPORT ENDPOINTS ─────────────────────────────────────
 @api_router.get("/groups/{group_id}/export")
 async def export_group_summary(group_id: str, request: Request, format: str = "json", currency: Optional[str] = None):
     import csv
