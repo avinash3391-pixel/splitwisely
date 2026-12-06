@@ -894,11 +894,16 @@ async def update_profile(request: Request):
     body = await request.json()
     update = {}
     if "name" in body:
-        update["name"] = body["name"]
+        name=str(body["name"]).strip()
+        if not 1<=len(name)<=100: raise HTTPException(400,"Invalid name")
+        update["name"]=name
     if "default_currency" in body:
-        update["default_currency"] = body["default_currency"]
+        amount_units(0,body["default_currency"],False)
+        update["default_currency"]=body["default_currency"]
     if "picture" in body:
-        update["picture"] = body["picture"]
+        picture=body["picture"]
+        if not isinstance(picture,str) or len(picture)>2800000 or picture and not picture.startswith("data:image/jpeg;base64,"): raise HTTPException(400,"Use a JPEG profile image under 2 MB")
+        update["picture"]=picture
     if update:
         await db.users.update_one({"user_id": user["user_id"]}, {"$set": update})
     updated = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "password_hash": 0})
@@ -956,6 +961,7 @@ async def find_or_create_member(identifier: str, current_user_id: str = None) ->
 @api_router.post("/groups")
 async def create_group(data: GroupCreate, request: Request):
     user = await get_current_user(request)
+    if not 1<=len(data.name.strip())<=100: raise HTTPException(400,"Invalid group name")
     group_id = f"grp_{uuid.uuid4().hex[:12]}"
 
     members = [{"user_id": user["user_id"], "email": user["email"], "name": user["name"], "phone_number": user.get("phone_number", "")}]
@@ -983,7 +989,7 @@ async def create_group(data: GroupCreate, request: Request):
             })
 
     group = {
-        "group_id": group_id, "name": data.name, "members": members,
+        "group_id": group_id, "name": data.name.strip()[:100], "members": members,
         "created_by": user["user_id"],
         "created_at": datetime.now(timezone.utc),
         "updated_at": datetime.now(timezone.utc)
@@ -1146,6 +1152,7 @@ async def get_expense_history(expense_id: str, request: Request):
 async def restore_expense(expense_id: str, request: Request):
     user = await get_current_user(request)
     expense = await require_expense(expense_id, user, include_deleted=True)
+    if (await require_group(expense["group_id"],user)).get("archived"): raise HTTPException(409,"Group is archived")
     if "deleted_at" not in expense:
         return {"message": "Expense already active"}
     result = await db.expenses.update_one({**expense_revision_filter(expense), "deleted_at": {"$exists": True}},
@@ -1159,6 +1166,7 @@ async def restore_expense(expense_id: str, request: Request):
 async def delete_expense(expense_id: str, request: Request):
     user = await get_current_user(request)
     expense = await require_expense(expense_id, user)
+    if (await require_group(expense["group_id"],user)).get("archived"): raise HTTPException(409,"Group is archived")
     result = await db.expenses.update_one({**expense_revision_filter(expense), "deleted_at": {"$exists": False}},
         {"$set": {"deleted_at": datetime.now(timezone.utc), "deleted_by": user["user_id"]}, "$inc": {"revision": 1}, "$push": {"history": expense_audit(expense, user, "deleted")}})
     if not result.modified_count:
@@ -1699,7 +1707,8 @@ async def create_recurring_expense(request: Request):
     user = await get_current_user(request)
     body = await request.json()
     group = await require_group(body.get("group_id"), user)
-    ids = [m["user_id"] for m in group["members"]]
+    if group.get("archived"): raise HTTPException(409,"Group is archived")
+    ids = [m["user_id"] for m in group["members"] if not m.get("inactive")]
     if body.get("paid_by") not in ids:
         raise HTTPException(400, "Payer must be a group member")
     currency = body.get("currency", "USD")
@@ -1978,7 +1987,7 @@ async def get_comments(expense_id: str, request: Request):
 
 @api_router.get("/currencies")
 async def get_currencies():
-    return CURRENCIES
+    return [{**c,'minor_units':get_currency_precision(c['code'])} for c in CURRENCIES]
 
 @api_router.get("/")
 async def root():
