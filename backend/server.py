@@ -130,6 +130,7 @@ class ExpenseCreate(BaseModel):
     splits: List[Dict] = []
     notes: str = ""
     operation_id: Optional[str] = None
+    expected_user_id: Optional[str] = None
     expense_date: Optional[str] = None
     receipt_items: List[Dict] = Field(default_factory=list)
 
@@ -1073,9 +1074,11 @@ async def delete_group(group_id: str, request: Request):
 @api_router.post("/expenses")
 async def create_expense(data: ExpenseCreate, request: Request):
     user = await get_current_user(request)
+    if data.expected_user_id and data.expected_user_id != user['user_id']: raise HTTPException(403,'Offline operation belongs to another account')
     group = await require_group(data.group_id,user)
     amount_units(data.amount,data.currency)
-    fingerprint = hashlib.sha256(json.dumps(data.model_dump(),sort_keys=True,separators=(",",":"),allow_nan=False).encode()).hexdigest() if data.operation_id else None
+    try: fingerprint = hashlib.sha256(json.dumps(data.model_dump(),sort_keys=True,separators=(",",":"),allow_nan=False).encode()).hexdigest() if data.operation_id else None
+    except (ValueError,TypeError): raise HTTPException(400,"Invalid expense values")
     if data.operation_id:
         if not re.fullmatch(r"[A-Za-z0-9_-]{16,100}",data.operation_id):
             raise HTTPException(400,"Invalid operation ID")
