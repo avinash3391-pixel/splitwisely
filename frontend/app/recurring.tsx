@@ -13,6 +13,7 @@ import { Group } from '../src/types';
 
 const FREQUENCIES = [
   { key: 'weekly', label: 'Weekly' },
+  { key: 'fortnightly', label: 'Every 2 weeks' },
   { key: 'monthly', label: 'Monthly' },
   { key: 'yearly', label: 'Yearly' },
 ];
@@ -26,7 +27,8 @@ export default function RecurringExpenseScreen() {
   const [selectedGroupId, setSelectedGroupId] = useState(params.groupId || '');
   const [description, setDescription] = useState('');
   const [amount, setAmount] = useState('');
-  const [currency, setCurrency] = useState('USD');
+  const [currency, setCurrency] = useState(user?.default_currency || 'USD');
+  const [startDate, setStartDate] = useState('');
   const [category, setCategory] = useState('Others');
   const [frequency, setFrequency] = useState('monthly');
   const [loading, setLoading] = useState(false);
@@ -74,10 +76,12 @@ export default function RecurringExpenseScreen() {
         category,
         paid_by: user?.user_id,
         frequency,
+        next_due: startDate || undefined,
       });
       setShowForm(false);
       setDescription('');
       setAmount('');
+      setStartDate('');
       fetchRecurring();
       Alert.alert('Success', 'Recurring expense created!');
     } catch (e) {
@@ -90,7 +94,8 @@ export default function RecurringExpenseScreen() {
   const triggerRecurring = async (recurringId: string) => {
     try {
       await api.post(`/api/recurring-expenses/${recurringId}/trigger`, {});
-      Alert.alert('Success', 'Expense created from recurring!');
+      fetchRecurring();
+      Alert.alert('Success', 'Due expense recorded!');
     } catch (e) {
       Alert.alert('Error', 'Failed to trigger recurring expense');
     }
@@ -164,6 +169,8 @@ export default function RecurringExpenseScreen() {
                 </TouchableOpacity>
               </View>
 
+              <Text style={styles.fieldLabel}>FIRST DUE DATE (optional)</Text>
+              <TextInput style={styles.textInput} value={startDate} onChangeText={setStartDate} placeholder="YYYY-MM-DD · today if blank" placeholderTextColor={Colors.secondary} autoCapitalize="none"/>
               {/* Frequency */}
               <Text style={styles.fieldLabel}>FREQUENCY</Text>
               <View style={styles.freqRow}>
@@ -233,17 +240,19 @@ export default function RecurringExpenseScreen() {
                     <Text style={styles.recurringMeta}>
                       {rec.currency} {rec.amount?.toFixed(2)} · {rec.frequency} · {rec.category}
                     </Text>
+                    <Text style={styles.recurringMeta}>Next: {new Date(rec.next_due).toLocaleDateString()}</Text>
                   </View>
                 </View>
                 <View style={styles.recurringActions}>
                   <TouchableOpacity
                     testID={`trigger-${rec.recurring_id}`}
-                    style={styles.triggerBtn}
+                    disabled={new Date(rec.next_due).getTime() > Date.now()}
+                    style={[styles.triggerBtn, {opacity: new Date(rec.next_due).getTime() > Date.now() ? 0.45 : 1}]}
                     onPress={() => triggerRecurring(rec.recurring_id)}
                     activeOpacity={0.7}
                   >
                     <Feather name="play" size={14} color={Colors.textInverse} />
-                    <Text style={styles.triggerBtnText}>Create Now</Text>
+                    <Text style={styles.triggerBtnText}>Run due expense</Text>
                   </TouchableOpacity>
                   <TouchableOpacity
                     testID={`delete-recurring-${rec.recurring_id}`}
