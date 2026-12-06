@@ -35,6 +35,7 @@ export default function AddExpenseScreen() {
   const [saveId,setSaveId]=useState(operationId);
   const [items,setItems]=useState<ReceiptItem[]>([]);
   const [itemized,setItemized]=useState(false);
+  const [fxQuoteId,setFxQuoteId]=useState('');
   const [expenseDate,setExpenseDate]=useState(new Date().toISOString().slice(0,10));
   const [revision,setRevision]=useState(0);
   const [ready,setReady]=useState(!params.editId);
@@ -60,7 +61,7 @@ export default function AddExpenseScreen() {
 
   useEffect(()=>{
     const draft=!params.editId?takeReceiptDraft():null;
-    if(draft){setDescription(draft.description);setAmount(draft.amount);setCurrency(draft.currency);setCategory(draft.category);setItems(draft.items);setItemized(draft.items.length>0);}
+    if(draft){setDescription(draft.description);setAmount(draft.amount);setCurrency(draft.currency);setCategory(draft.category);setItems(draft.items);setItemized(draft.items.length>0);if(draft.date)setExpenseDate(draft.date);if(draft.fxQuoteId)setFxQuoteId(draft.fxQuoteId);}
     void fetchGroups();
     api.get('/api/currencies').then((rows:any[])=>setCurrencyRows(rows.map(r=>r.code))).catch(()=>{});
     if(params.editId)api.get('/api/expenses/'+params.editId).then(e=>{
@@ -164,7 +165,7 @@ export default function AddExpenseScreen() {
         payments,
         notes: notes.trim(),
         split_type: mode,
-        splits,receipt_items,expense_date:expenseDate,
+        splits,receipt_items,expense_date:expenseDate,...(fxQuoteId?{fx_quote_id:fxQuoteId}:{}),
       };
       if(params.editId){await api.put('/api/expenses/'+params.editId,{...payload,revision});router.back();}
       else if(user){const result=await saveExpense(user.user_id,{...payload,operation_id:saveId});if(result==='queued')Alert.alert('Saved offline','Your expense will synchronize when the connection returns.');router.back();}
@@ -211,6 +212,7 @@ export default function AddExpenseScreen() {
             />
           </View>
 
+          {fxQuoteId&&<View style={{padding:12,backgroundColor:Colors.primaryLight,borderRadius:10,marginBottom:12}}><Text style={{color:Colors.primaryDark}}>Historical conversion selected. Amount, currency and date must match the quote.</Text><TouchableOpacity onPress={()=>setFxQuoteId('')}><Text style={{color:Colors.primaryDark,fontWeight:'700'}}>Remove conversion</Text></TouchableOpacity></View>}
           {/* Description */}
           <View style={styles.field}>
             <Text style={styles.fieldLabel}>DESCRIPTION</Text>
