@@ -16,14 +16,16 @@
       "android": {
         "buildType": "apk"
       },
-      "environment": "preview"
+      "environment": "preview",
+      "withoutCredentials": true
     },
     "e2e-ios": {
       "distribution": "internal",
       "ios": {
         "simulator": true
       },
-      "environment": "preview"
+      "environment": "preview",
+      "withoutCredentials": true
     },
     "production": {
       "autoIncrement": true,
