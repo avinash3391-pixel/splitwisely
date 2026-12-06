@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { Platform } from 'react-native';
+import {useReducedMotion} from '../src/components/Motion';
 import { Stack, useRouter } from 'expo-router';
 import { AuthProvider } from '../src/context/AuthContext';
 import { StatusBar } from 'expo-status-bar';
@@ -12,6 +13,8 @@ if (Platform.OS !== 'web') {
   Notifications.setNotificationHandler({
     handleNotification: async () => ({
       shouldShowAlert: true,
+      shouldShowBanner: true,
+      shouldShowList: true,
       shouldPlaySound: true,
       shouldSetBadge: false,
     }),
@@ -29,6 +32,7 @@ if (Platform.OS === 'android') {
 
 export default function RootLayout() {
   const router = useRouter();
+  const reduced=useReducedMotion();
 
   useEffect(() => {
     if (Platform.OS === 'web') return;
@@ -73,7 +77,7 @@ export default function RootLayout() {
   return (
     <AuthProvider>
       <StatusBar style="dark" />
-      <Stack screenOptions={{ headerShown: false }}>
+      <Stack screenOptions={{ headerShown: false, animation: reduced?'none':'default', gestureEnabled:true }}>
         <Stack.Screen name="index" />
         <Stack.Screen name="signup" />
         <Stack.Screen name="reset-password" />
