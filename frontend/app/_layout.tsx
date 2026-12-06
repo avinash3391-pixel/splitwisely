@@ -76,6 +76,7 @@ export default function RootLayout() {
       <Stack screenOptions={{ headerShown: false }}>
         <Stack.Screen name="index" />
         <Stack.Screen name="signup" />
+        <Stack.Screen name="reset-password" />
         <Stack.Screen name="join" />
         <Stack.Screen name="group-history" />
         <Stack.Screen name="phone-login" />
