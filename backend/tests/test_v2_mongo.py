@@ -90,6 +90,53 @@ async def test_multi_user_expense_invite_friend_and_recurring_workflows(monkeypa
             assert await server.db.expenses.count_documents({"recurring_id":rec["recurring_id"]})==1
             await req("POST",f"/recurring-expenses/{rec['recurring_id']}/trigger",at,{},expected=409)
             assert (await req("GET","/recurring-expenses?group_id="+gid,at))[0]["next_due"]!=rec["next_due"]
+            # V2 release expansion: offline replay, itemized receipts, settlement correction, privacy and group controls.
+            op=uuid.uuid4().hex
+            item_payload={"group_id":gid,"description":"Itemized dinner","amount":90,"currency":"INR","paid_by":aid,
+                "split_type":"exact","splits":[{"user_id":aid,"amount":50},{"user_id":bid,"amount":40}],
+                "receipt_items":[{"name":"Food A","amount":55,"participants":[aid]},{"name":"Food B","amount":45,"participants":[bid]},{"name":"Discount","amount":-10,"participants":[aid,bid]}],
+                "operation_id":op,"expected_user_id":aid,"expense_date":"2026-01-10"}
+            first=await req("POST","/expenses",at,item_payload)
+            second=await req("POST","/expenses",at,item_payload)
+            assert first["expense_id"]==second["expense_id"]
+            await req("POST","/expenses",at,{**item_payload,"description":"Changed replay"},expected=409)
+            await req("POST","/expenses",bt,item_payload,expected=403)
+            await req("POST","/expenses",at,{**item_payload,"operation_id":uuid.uuid4().hex,"receipt_items":[],"splits":[{"user_id":aid,"amount":1}]},expected=400)
+            item_id=first["expense_id"]
+            found=await req("GET","/expenses/search/all?currency=INR&start_date=2026-01-10&end_date=2026-01-10",at)
+            assert item_id in [e["expense_id"] for e in found]
+            import base64
+            image=base64.b64encode(b"\x89PNG\r\n\x1a\nfixture").decode()
+            await req("PUT",f"/expenses/{item_id}/receipt",at,{"image_base64":image})
+            assert (await req("GET",f"/expenses/{item_id}/receipt",bt))["image_base64"]==image
+            await req("GET",f"/expenses/{item_id}/receipt",ct,expected=404)
+            await req("DELETE",f"/expenses/{item_id}/receipt",at)
+            await req("GET",f"/expenses/{item_id}/receipt",bt,expected=404)
+            payment=await req("POST","/settlements",bt,{"group_id":gid,"from_user":bid,"to_user":aid,"amount":1,"currency":"INR"})
+            pid=payment["settlement_id"]
+            before=await req("GET",f"/groups/{gid}/balances",at)
+            await req("POST",f"/settlements/{pid}/void",ct,{"reason":"wrong amount"},expected=404)
+            await req("POST",f"/settlements/{pid}/void",at,{"reason":"wrong amount"})
+            after=await req("GET",f"/groups/{gid}/balances",at)
+            assert next(d["amount"] for d in after["simplified_debts"] if d["currency"]=="INR")==next(d["amount"] for d in before["simplified_debts"] if d["currency"]=="INR")+1
+            await req("POST",f"/settlements/{pid}/void",at,{"reason":"retry"})
+            await req("PUT","/account/preferences",bt,{"upi_id":"bob@bank","default_split":"shares","push_enabled":False})
+            assert (await req("GET",f"/groups/{gid}/payment-address/{bid}",at))["upi_id"]=="bob@bank"
+            await req("GET",f"/groups/{gid}/payment-address/{bid}",ct,expected=404)
+            assert (await req("GET","/account/export",at))["profile"]["user_id"]==aid
+            await req("PUT",f"/groups/{gid}/settings",bt,{"name":"Not allowed"},expected=403)
+            await req("PUT",f"/groups/{gid}/settings",at,{"name":"Renamed","type":"trip","archived":True})
+            await req("POST","/expenses",at,{**payload,"operation_id":uuid.uuid4().hex},expected=409)
+            await req("PUT",f"/groups/{gid}/settings",at,{"archived":False})
+            await req("DELETE",f"/groups/{gid}/members/{bid}",at,expected=409)
+            await req("POST","/account/delete",at,{"confirm":"DELETE"},expected=409)
+            d=await req("POST","/auth/signup",data={"email":"deletion@example.test","name":"Deletion","password":"A-test-password123!"})
+            await req("POST","/account/delete",d["token"],{"confirm":"DELETE"})
+            await req("GET","/auth/me",d["token"],expected=401)
+            assert (await server.db.users.find_one({"user_id":d["user_id"]}))["email"]==""
+            assert len(await req("GET","/currencies"))>100
+            from audit_database import audit
+            assert (await audit(server.db))["status"]=="passed"
     finally:
         await connection.drop_database(database_name)
         connection.close()
