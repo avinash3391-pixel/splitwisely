@@ -32,6 +32,7 @@ export default function AddExpenseScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ groupId?: string; groupName?: string; prefillAmount?: string; prefillDescription?: string; prefillCategory?: string; prefillCurrency?: string; editId?: string }>();
 
+  const [saveId,setSaveId]=useState(operationId);
   const [items,setItems]=useState<ReceiptItem[]>([]);
   const [itemized,setItemized]=useState(false);
   const [expenseDate,setExpenseDate]=useState(new Date().toISOString().slice(0,10));
@@ -77,8 +78,8 @@ export default function AddExpenseScreen() {
       const active=data.filter((g:Group)=>!g.archived);
       setGroups(active);
       if(user)void cacheGroups(user.user_id,active).catch(()=>{});
-      if (!selectedGroupId && data.length > 0) {
-        setSelectedGroupId(data[0].group_id);
+      if (!params.editId && !selectedGroupId && active.length > 0) {
+        setSelectedGroupId(active[0].group_id);
       }
     } catch (e) {
       if(user&&!params.editId){const cached=await cachedGroups(user.user_id).catch(()=>[]);setGroups(cached);if(!selectedGroupId&&cached.length)setSelectedGroupId(cached[0].group_id);}
@@ -121,7 +122,7 @@ export default function AddExpenseScreen() {
 
     if(itemized){try{const allocated=allocateItems(items,currency,members);if(Math.abs(allocated.amount-amountNum)>0.000001)throw new Error('Receipt lines must match the bill total.');splits=allocated.splits;receipt_items=allocated.items;mode='exact';}catch(e:any){Alert.alert('Check receipt items',e.message);return;}}
     else if (splitType !== 'equal' && selectedGroup) {
-      const members = selectedGroup.members;
+      const members = selectedGroup.members.filter(m=>!m.inactive&&!excluded.includes(m.user_id));
       if (splitType === 'percentage') {
         let totalPct = 0;
         for (const m of members) {
@@ -166,9 +167,9 @@ export default function AddExpenseScreen() {
         splits,receipt_items,expense_date:expenseDate,
       };
       if(params.editId){await api.put('/api/expenses/'+params.editId,{...payload,revision});router.back();}
-      else if(user){const result=await saveExpense(user.user_id,{...payload,operation_id:operationId()});if(result==='queued')Alert.alert('Saved offline','Your expense will synchronize when the connection returns.');router.back();}
+      else if(user){const result=await saveExpense(user.user_id,{...payload,operation_id:saveId});if(result==='queued')Alert.alert('Saved offline','Your expense will synchronize when the connection returns.');router.back();}
     } catch (e:any) {
-      Alert.alert('Could not save expense', e.message || 'Please try again');
+      Alert.alert('Could not save expense', (e.message || 'Please try again')+' Check pending expenses before retrying.');
     } finally {
       setLoading(false);
     }
@@ -254,11 +255,11 @@ export default function AddExpenseScreen() {
               <TouchableOpacity accessibilityRole="switch" accessibilityState={{checked: multiPayer}} onPress={() => setMultiPayer(v=>!v)} style={{paddingVertical:10}}>
                 <Text style={{color:Colors.primaryDark,fontWeight:'700'}}>{multiPayer ? '✓ Multiple payers · Tap for single payer' : 'Split payment between multiple payers'}</Text>
               </TouchableOpacity>
-              {multiPayer ? selectedGroup.members.map(m => <View key={m.user_id} style={styles.splitInputRow}>
+              {multiPayer ? selectedGroup.members.filter(m=>!m.inactive).map(m => <View key={m.user_id} style={styles.splitInputRow}>
                 <Text style={styles.splitMemberName}>{m.user_id === user?.user_id ? 'You' : m.name}</Text>
                 <TextInput accessibilityLabel={'Paid by '+m.name} style={styles.splitInput} keyboardType="decimal-pad" placeholder="0.00" value={payerAmounts[m.user_id] || ''} onChangeText={v=>setPayerAmounts(old=>({...old,[m.user_id]:v}))}/>
               </View>) : <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                {selectedGroup.members.map((m) => (
+                {selectedGroup.members.filter(m=>!m.inactive).map((m) => (
                   <TouchableOpacity
                     key={m.user_id}
                     testID={`paid-by-${m.user_id}`}
@@ -298,9 +299,9 @@ export default function AddExpenseScreen() {
             </View>
           </View>
 
-          {!itemized && splitType === 'equal' && selectedGroup && <View style={styles.field}>
+          {!itemized && selectedGroup && <View style={styles.field}>
             <Text style={styles.fieldLabel}>SPLIT BETWEEN</Text>
-            {selectedGroup.members.map(m => <TouchableOpacity key={m.user_id} accessibilityRole="checkbox" accessibilityState={{checked: !excluded.includes(m.user_id)}} onPress={()=>setExcluded(old=>old.includes(m.user_id)?old.filter(x=>x!==m.user_id):[...old,m.user_id])} style={styles.splitInputRow}>
+            {selectedGroup.members.filter(m=>!m.inactive).map(m => <TouchableOpacity key={m.user_id} accessibilityRole="checkbox" accessibilityState={{checked: !excluded.includes(m.user_id)}} onPress={()=>setExcluded(old=>old.includes(m.user_id)?old.filter(x=>x!==m.user_id):[...old,m.user_id])} style={styles.splitInputRow}>
               <Text style={styles.splitMemberName}>{m.user_id === user?.user_id ? 'You' : m.name}</Text><Feather name={excluded.includes(m.user_id)?'square':'check-square'} size={22} color={Colors.primaryDark}/>
             </TouchableOpacity>)}
           </View>}
@@ -311,7 +312,7 @@ export default function AddExpenseScreen() {
                 {splitType === 'percentage' ? 'PERCENTAGES (must total 100%)' :
                  splitType === 'shares' ? 'SHARES' : 'EXACT AMOUNTS'}
               </Text>
-              {selectedGroup.members.map((m) => (
+              {selectedGroup.members.filter(m=>!m.inactive&&!excluded.includes(m.user_id)).map((m) => (
                 <View key={m.user_id} style={styles.splitInputRow}>
                   <Text style={styles.splitMemberName}>
                     {m.user_id === user?.user_id ? 'You' : m.name}
