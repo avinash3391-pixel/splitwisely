@@ -4,13 +4,15 @@ import { Platform, AppState } from 'react-native';
 import { syncExpenses, clearOffline } from '../utils/offline';
 import * as Notifications from 'expo-notifications';
 import Constants from 'expo-constants';
-import { api } from '../utils/api';
+import { api, ApiError } from '../utils/api';
+import * as SecureStore from 'expo-secure-store';
 import { getSessionToken, setSessionToken, clearSessionToken } from '../utils/session';
 import { User } from '../types';
 
 interface AuthContextType {
   user: User | null;
   loading: boolean;
+  offline: boolean;
   login: (token: string, userData: User) => Promise<void>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
@@ -19,6 +21,7 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType>({
   user: null,
   loading: true,
+  offline: false,
   login: async () => {},
   logout: async () => {},
   refreshUser: async () => {},
@@ -49,19 +52,24 @@ async function registerForPushNotifications(user_id: string) {
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+  const [offline,setOffline]=useState(false);
+  const profileKey='sw2.offline_profile';
+  const cacheProfile=async (u:User)=>{if(Platform.OS!=='web')await SecureStore.setItemAsync(profileKey,JSON.stringify({at:Date.now(),user:{user_id:u.user_id,name:u.name,email:u.email,default_currency:u.default_currency,default_split:u.default_split}})).catch(()=>{});};
 
   const checkAuth = useCallback(async () => {
     try {
       const token = await getSessionToken();
       if (token) {
         const userData = await api.get('/api/auth/me');
-        setUser(userData);
+        setUser(userData);setOffline(false);await cacheProfile(userData);
         // Register for push on app open
         registerForPushNotifications(userData.user_id);
       }
-    } catch {
-      await clearSessionToken().catch(()=>{});
-      setUser(null);
+    } catch(e:any) {
+      if(!(e instanceof ApiError)||e.status>=500){
+        if(Platform.OS!=='web'){try{const cached=JSON.parse(await SecureStore.getItemAsync(profileKey)||'null');if(cached&&Date.now()-cached.at<86400000){setUser(cached.user);setOffline(true);return;}}catch{}}
+      }
+      await clearSessionToken().catch(()=>{});setUser(null);setOffline(false);
     } finally {
       setLoading(false);
     }
@@ -74,7 +82,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(()=>{
     if(!user||Platform.OS==='web')return;
     let stopped=false;
-    const sync=()=>{if(!stopped&&AppState.currentState==='active')void syncExpenses(user.user_id).catch(()=>{});};
+    let checking=false;
+    const sync=async()=>{if(stopped||checking||AppState.currentState!=='active')return;checking=true;try{const current=await api.get('/api/auth/me');if(stopped||current.user_id!==user.user_id)return;setOffline(false);await cacheProfile(current);await syncExpenses(user.user_id);}catch(e:any){if(!stopped){if(e instanceof ApiError&&e.status===401){await clearSessionToken().catch(()=>{});setUser(null);}else setOffline(true);}}finally{checking=false;}};
     sync();
     const subscription=AppState.addEventListener('change',sync);
     const timer=setInterval(sync,30000);
@@ -83,7 +92,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const login = async (token: string, userData: User) => {
     await setSessionToken(token);
-    setUser(userData);
+    setUser(userData);setOffline(false);await cacheProfile(userData);
     // Register for push on login
     registerForPushNotifications(userData.user_id);
   };
@@ -96,7 +105,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       await AsyncStorage.removeItem('expo_push_device_token');
     } catch {}
     await clearSessionToken().catch(()=>{});
-    setUser(null);
+    if(Platform.OS!=='web')await SecureStore.deleteItemAsync(profileKey).catch(()=>{});
+    setUser(null);setOffline(false);
   };
 
   const refreshUser = async () => {
@@ -107,7 +117,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, logout, refreshUser }}>
+    <AuthContext.Provider value={{ user, loading, offline, login, logout, refreshUser }}>
       {children}
     </AuthContext.Provider>
   );
