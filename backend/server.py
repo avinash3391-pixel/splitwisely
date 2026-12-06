@@ -222,7 +222,7 @@ async def require_expense(expense_id: str, user: dict, include_deleted: bool = F
     return expense
 
 def amount_units(value, currency: str = "USD", positive: bool = True) -> int:
-    if currency not in {c["code"] for c in CURRENCIES}:
+    if not isinstance(currency,str) or currency not in {c["code"] for c in CURRENCIES}:
         raise HTTPException(400, "Unsupported currency")
     scale = 10 ** get_currency_precision(currency)
     try:
@@ -516,7 +516,7 @@ async def google_session(request: Request, response: Response):
 @api_router.get("/auth/me")
 async def get_me(request: Request):
     user = await get_current_user(request)
-    return {k: v for k, v in user.items() if k != "password_hash"}
+    return {k:v for k,v in user.items() if k not in {"password_hash","google_sub"}}
 
 @api_router.post("/auth/logout")
 async def logout(request: Request, response: Response):
@@ -825,23 +825,14 @@ async def send_payment_reminder(request: Request):
 # ─── USER ROUTES ──────────────────────────────────────────
 @api_router.get("/users/search")
 async def search_users(q: str, request: Request):
-    await get_current_user(request)
-    q = q.strip()
-    if len(q) < 3:
-        return []
-    q = re.escape(q[:100])
-    # Search by email OR phone number
-    users = await db.users.find(
-        {
-            "$or": [
-                {"email": {"$regex": q, "$options": "i"}},
-                {"phone_number": {"$regex": q, "$options": "i"}},
-                {"name": {"$regex": q, "$options": "i"}}
-            ]
-        },
-        {"_id": 0, "password_hash": 0}
-    ).to_list(10)
-    return users
+    user=await get_current_user(request)
+    await throttle_auth("user-search:"+user["user_id"],30,900)
+    q=q.strip()
+    if len(q)<3 or len(q)>254: return []
+    # Do not expose a searchable directory of names, emails and phone numbers.
+    query={"phone_number":q} if q.startswith("+") else {"email":q.lower()}
+    rows=await db.users.find({**query,"deleted_at":{"$exists":False},"is_placeholder":{"$ne":True}},{"_id":0,"user_id":1,"name":1,"email":1,"phone_number":1}).to_list(1)
+    return rows
 
 @api_router.post("/users/find-or-create")
 async def find_or_create_user(data: AddMemberRequest, request: Request):
@@ -1053,7 +1044,8 @@ async def add_group_member(group_id: str, request: Request):
         "name": member["name"],
         "phone_number": member.get("phone_number", "")
     }
-    await db.groups.update_one({"group_id": group_id}, {"$push": {"members": new_member}})
+    result=await db.groups.update_one({"group_id":group_id,"archived":{"$ne":True},"members.user_id":{"$ne":member["user_id"]}},{"$push":{"members":new_member}})
+    if not result.modified_count: raise HTTPException(409,"Group changed or member already added")
 
     await add_activity("member_added", group_id, f"{user['name']} added {member['name']}", user["user_id"], user["name"])
 
@@ -1064,11 +1056,10 @@ async def delete_group(group_id: str, request: Request):
     group = await require_group(group_id, await get_current_user(request), owner=True)
     if group.get("kind") == "friend":
         raise HTTPException(400, "Private friendship history cannot be deleted as a group")
-    await db.groups.delete_one({"group_id": group_id})
-    await db.expenses.delete_many({"group_id": group_id})
-    await db.settlements.delete_many({"group_id": group_id})
-    await db.activities.delete_many({"group_id": group_id})
-    return {"message": "Group deleted"}
+    # Preserve shared history. Deleting a group is archival, not a destructive ledger cascade.
+    await db.groups.update_one({"group_id":group_id,"created_by":group["created_by"]},{"$set":{"archived":True,"updated_at":datetime.now(timezone.utc)}})
+    await db.group_invites.update_many({"group_id":group_id},{"$set":{"active":False}})
+    return {"message":"Group archived; transaction history retained"}
 
 # ─── EXPENSE ROUTES ───────────────────────────────────────
 @api_router.post("/expenses")
@@ -1136,7 +1127,7 @@ def expense_revision_filter(expense):
 
 def expense_audit(expense, user, action):
     return {"action": action, "user_id": user["user_id"], "user_name": user["name"], "at": datetime.now(timezone.utc),
-            "before": {k: expense.get(k) for k in ("description", "amount", "currency", "category", "notes", "paid_by", "payments", "splits", "split_type")}}
+            "before": {k: expense.get(k) for k in ("description", "amount", "currency", "category", "notes", "paid_by", "payments", "splits", "split_type","expense_date","receipt_items")}}
 
 @api_router.get("/groups/{group_id}/deleted-expenses")
 async def list_deleted_expenses(group_id: str, request: Request):
@@ -1902,7 +1893,7 @@ async def preview_invite(invite_code: str):
     invite = await db.group_invites.find_one({"invite_code": invite_code, "active": True, "expires_at": {"$gt": datetime.now(timezone.utc)}, "$expr": {"$lt": ["$uses", "$max_uses"]}}, {"_id": 0})
     if not invite:
         raise HTTPException(404, "Invalid or expired invitation")
-    group = await db.groups.find_one({"group_id": invite["group_id"]}, {"name": 1, "_id": 0})
+    group = await db.groups.find_one({"group_id": invite["group_id"],"archived":{"$ne":True}}, {"name": 1, "_id": 0})
     if not group:
         raise HTTPException(404, "Invalid or expired invitation")
     return {"group_name": group["name"], "expires_at": invite["expires_at"]}
@@ -1930,7 +1921,7 @@ async def join_via_invite(invite_code: str, request: Request):
     if not reserved.modified_count:
         raise HTTPException(409, "Invite expired or usage limit reached")
     try:
-        joined = await db.groups.update_one({"group_id": invite["group_id"], "members.user_id": {"$ne": user["user_id"]}}, {"$push": {"members": new_member}})
+        joined = await db.groups.update_one({"group_id": invite["group_id"], "archived":{"$ne":True}, "members.user_id": {"$ne": user["user_id"]}}, {"$push": {"members": new_member}})
     except Exception:
         await db.group_invites.update_one({"invite_code": invite_code}, {"$inc": {"uses": -1}})
         raise
