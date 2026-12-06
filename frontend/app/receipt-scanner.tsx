@@ -49,8 +49,8 @@ export default function ReceiptScannerScreen() {
     try {
       const data = await api.post('/api/ai/scan-receipt', { image_base64: imageBase64 });
       setResult(data);
-    } catch (e) {
-      Alert.alert('Error', 'Failed to scan receipt');
+    } catch (e:any) {
+      Alert.alert('Receipt scan failed', e.message || 'Enter your expense manually.');
     } finally {
       setScanning(false);
     }
@@ -64,6 +64,7 @@ export default function ReceiptScannerScreen() {
           prefillAmount: result.total?.toString() || '',
           prefillDescription: result.store || 'Receipt expense',
           prefillCategory: result.suggested_category || 'Others',
+          prefillCurrency: result.currency || user?.default_currency || 'USD',
         }
       });
     }
@@ -147,7 +148,8 @@ export default function ReceiptScannerScreen() {
         {/* Result */}
         {result && !result.error && (
           <View style={styles.resultCard}>
-            <Text style={styles.resultTitle}>Receipt Details</Text>
+            <Text style={styles.resultTitle}>Review receipt details</Text>
+            <Text style={{color:Colors.textSecondary,marginBottom:12}}>Confirm the amounts, currency and merchant before saving. AI extraction can be incorrect.</Text>
 
             {result.store && (
               <View style={styles.resultRow}>
@@ -169,7 +171,7 @@ export default function ReceiptScannerScreen() {
                 {result.items.map((item: any, idx: number) => (
                   <View key={idx} style={styles.itemRow}>
                     <Text style={styles.itemName}>{item.name}</Text>
-                    <Text style={styles.itemPrice}>${item.price?.toFixed(2)}</Text>
+                    <Text style={styles.itemPrice}>{result.currency || ''} {typeof item.price === 'number' ? item.price.toFixed(2) : 'Unclear'}</Text>
                   </View>
                 ))}
               </>
@@ -178,7 +180,7 @@ export default function ReceiptScannerScreen() {
             <View style={[styles.resultRow, styles.totalRow]}>
               <Text style={styles.totalLabel}>Total</Text>
               <Text style={styles.totalValue}>
-                {result.currency || 'USD'} {result.total?.toFixed(2)}
+                {result.currency || 'USD'} {Number(result.total || 0).toFixed(2)}
               </Text>
             </View>
 
