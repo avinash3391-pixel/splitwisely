@@ -1,0 +1,27 @@
+appId: com.emergent.groupexpensev.jhaa45
+name: Join an invited group as a second user
+---
+- launchApp:
+    clearState: true
+- tapOn:
+    id: login-email-input
+- inputText: ${INVITEE_EMAIL}
+- tapOn:
+    id: login-password-input
+- inputText: ${TEST_PASSWORD}
+- hideKeyboard
+- tapOn:
+    id: login-submit-button
+- extendedWaitUntil:
+    visible:
+      id: quick-new-group-btn
+    timeout: 30000
+- openLink: "splitwisely://join?code=${INVITE_CODE}"
+- extendedWaitUntil:
+    visible: ${GROUP_NAME}
+    timeout: 30000
+- tapOn: "Accept & join"
+- extendedWaitUntil:
+    visible:
+      id: add-expense-from-group
+    timeout: 30000
