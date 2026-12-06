@@ -51,6 +51,7 @@ export interface Expense {
   currency: string;
   category: string;
   paid_by: string;
+  payments?: {user_id: string; amount: number}[];
   split_type: string;
   splits: Split[];
   notes: string;
