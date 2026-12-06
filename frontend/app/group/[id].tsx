@@ -200,7 +200,7 @@ export default function GroupDetailScreen() {
 
         {/* Group Actions */}
         <View style={styles.groupActionsRow}>
-          <TouchableOpacity
+          {group.kind !== 'friend' && <TouchableOpacity
             testID="share-invite-btn"
             style={styles.groupActionChip}
             onPress={shareInviteLink}
@@ -208,7 +208,7 @@ export default function GroupDetailScreen() {
           >
             <Feather name="share-2" size={14} color={Colors.primary} />
             <Text style={styles.groupActionText}>Invite</Text>
-          </TouchableOpacity>
+          </TouchableOpacity>}
           <TouchableOpacity
             testID="recurring-btn"
             style={styles.groupActionChip}
