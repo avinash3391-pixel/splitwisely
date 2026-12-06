@@ -15,6 +15,7 @@ export default function DashboardScreen() {
   const { user } = useAuth();
   const router = useRouter();
   const [balance, setBalance] = useState<UserBalance | null>(null);
+  const [selectedCurrency, setSelectedCurrency] = useState('');
   const [activities, setActivities] = useState<Activity[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -51,7 +52,9 @@ export default function DashboardScreen() {
   };
 
   // Get currency symbol from user's default currency
-  const currencySymbol = getCurrencySymbol(user?.default_currency || 'USD');
+  const currencyRows = balance?.by_currency || [];
+  const activeBalance = currencyRows.find(row => row.currency === selectedCurrency) || currencyRows.find(row => row.currency === balance?.currency) || currencyRows[0] || balance;
+  const currencySymbol = (activeBalance?.currency || user?.default_currency || 'USD') + ' ';
 
   const getTimeAgo = (dateStr: string) => {
     const diff = Date.now() - new Date(dateStr).getTime();
@@ -104,11 +107,14 @@ export default function DashboardScreen() {
           </TouchableOpacity>
         </View>
 
+        {currencyRows.length > 1 && <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{marginBottom: 12}}>
+          {currencyRows.map(row => <TouchableOpacity key={row.currency} accessibilityRole="button" accessibilityState={{selected: activeBalance?.currency === row.currency}} onPress={() => setSelectedCurrency(row.currency)} style={{padding: 10, marginRight: 8, borderRadius: 8, backgroundColor: activeBalance?.currency === row.currency ? Colors.primaryLight : Colors.background}}><Text style={{color: Colors.textPrimary, fontWeight: '600'}}>{row.currency}</Text></TouchableOpacity>)}
+        </ScrollView>}
         {/* Balance Card */}
         <View style={styles.balanceCard}>
-          <Text style={styles.balanceLabel}>OVERALL BALANCE</Text>
+          <Text style={styles.balanceLabel}>OVERALL BALANCE · {activeBalance?.currency || user?.default_currency || 'USD'}</Text>
           <Text style={styles.balanceAmount}>
-            {(balance?.net_balance || 0) >= 0 ? '+' : '-'}{currencySymbol}{formatAmount(balance?.net_balance || 0)}
+            {(activeBalance?.net_balance || 0) >= 0 ? '+' : '-'}{currencySymbol}{formatAmount(activeBalance?.net_balance || 0)}
           </Text>
           <View style={styles.balanceRow}>
             <View style={styles.balanceItem}>
@@ -116,7 +122,7 @@ export default function DashboardScreen() {
               <View>
                 <Text style={styles.balanceItemLabel}>You are owed</Text>
                 <Text style={styles.balanceItemAmount}>
-                  {currencySymbol}{formatAmount(balance?.total_owed || 0)}
+                  {currencySymbol}{formatAmount(activeBalance?.total_owed || 0)}
                 </Text>
               </View>
             </View>
@@ -125,7 +131,7 @@ export default function DashboardScreen() {
               <View>
                 <Text style={styles.balanceItemLabel}>You owe</Text>
                 <Text style={styles.balanceItemAmount}>
-                  {currencySymbol}{formatAmount(balance?.total_owe || 0)}
+                  {currencySymbol}{formatAmount(activeBalance?.total_owe || 0)}
                 </Text>
               </View>
             </View>
@@ -205,10 +211,10 @@ export default function DashboardScreen() {
         </View>
 
         {/* People Balances */}
-        {balance?.by_person && balance.by_person.length > 0 && (
+        {activeBalance?.by_person && activeBalance.by_person.length > 0 && (
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>BALANCES BY PERSON</Text>
-            {balance.by_person.map((person, index) => {
+            {activeBalance.by_person.map((person, index) => {
               const avatarColor = getAvatarColor(person.name + index);
               return (
                 <View key={index} style={styles.personRow}>
