@@ -33,9 +33,13 @@ export default function AddExpenseScreen() {
   const [selectedGroupId, setSelectedGroupId] = useState(params.groupId || '');
   const [description, setDescription] = useState('');
   const [amount, setAmount] = useState('');
-  const [currency, setCurrency] = useState('USD');
+  const [currency, setCurrency] = useState(user?.default_currency || 'USD');
   const [category, setCategory] = useState('Others');
   const [paidBy, setPaidBy] = useState(user?.user_id || '');
+  const [multiPayer, setMultiPayer] = useState(false);
+  const [payerAmounts, setPayerAmounts] = useState<Record<string,string>>({});
+  const [excluded, setExcluded] = useState<string[]>([]);
+  const [notes, setNotes] = useState('');
   const [splitType, setSplitType] = useState('equal');
   const [splitValues, setSplitValues] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
@@ -78,8 +82,15 @@ export default function AddExpenseScreen() {
     if (!description.trim()) { Alert.alert('Error', 'Enter a description'); return; }
     if (!amount || parseFloat(amount) <= 0) { Alert.alert('Error', 'Enter a valid amount'); return; }
 
-    const amountNum = parseFloat(amount);
-    let splits: any[] = [];
+    const amountNum = Number(amount);
+    if (!Number.isFinite(amountNum) || amountNum <= 0 || !selectedGroup) { Alert.alert('Invalid amount or group'); return; }
+    const members = selectedGroup.members;
+    const payments = multiPayer ? members.map(m => ({user_id:m.user_id, amount:Number(payerAmounts[m.user_id] || 0)})) : [];
+    if (multiPayer && (payments.some(p => !Number.isFinite(p.amount) || p.amount < 0) || Math.abs(payments.reduce((sum,p)=>sum+p.amount,0)-amountNum)>0.000001)) {
+      Alert.alert('Check payments', 'Payer contributions must match the expense total.'); return;
+    }
+    let splits: any[] = splitType === 'equal' ? members.filter(m => !excluded.includes(m.user_id)).map(m => ({user_id:m.user_id})) : [];
+    if (splitType === 'equal' && !splits.length) { Alert.alert('Select at least one participant'); return; }
 
     if (splitType !== 'equal' && selectedGroup) {
       const members = selectedGroup.members;
@@ -120,7 +131,9 @@ export default function AddExpenseScreen() {
         amount: amountNum,
         currency,
         category,
-        paid_by: paidBy,
+        paid_by: paidBy || user?.user_id,
+        payments,
+        notes: notes.trim(),
         split_type: splitType,
         splits,
       });
@@ -194,7 +207,7 @@ export default function AddExpenseScreen() {
                   key={g.group_id}
                   testID={`select-group-${g.group_id}`}
                   style={[styles.chip, selectedGroupId === g.group_id && styles.chipActive]}
-                  onPress={() => setSelectedGroupId(g.group_id)}
+                  onPress={() => {setSelectedGroupId(g.group_id);setExcluded([]);setSplitValues({});setPayerAmounts({});setPaidBy(user?.user_id || '');}}
                   activeOpacity={0.7}
                 >
                   <Text style={[styles.chipText, selectedGroupId === g.group_id && styles.chipTextActive]}>
@@ -209,7 +222,13 @@ export default function AddExpenseScreen() {
           {selectedGroup && (
             <View style={styles.field}>
               <Text style={styles.fieldLabel}>PAID BY</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+              <TouchableOpacity accessibilityRole="switch" accessibilityState={{checked: multiPayer}} onPress={() => setMultiPayer(v=>!v)} style={{paddingVertical:10}}>
+                <Text style={{color:Colors.primaryDark,fontWeight:'700'}}>{multiPayer ? '✓ Multiple payers · Tap for single payer' : 'Split payment between multiple payers'}</Text>
+              </TouchableOpacity>
+              {multiPayer ? selectedGroup.members.map(m => <View key={m.user_id} style={styles.splitInputRow}>
+                <Text style={styles.splitMemberName}>{m.user_id === user?.user_id ? 'You' : m.name}</Text>
+                <TextInput accessibilityLabel={'Paid by '+m.name} style={styles.splitInput} keyboardType="decimal-pad" placeholder="0.00" value={payerAmounts[m.user_id] || ''} onChangeText={v=>setPayerAmounts(old=>({...old,[m.user_id]:v}))}/>
+              </View>) : <ScrollView horizontal showsHorizontalScrollIndicator={false}>
                 {selectedGroup.members.map((m) => (
                   <TouchableOpacity
                     key={m.user_id}
@@ -223,7 +242,7 @@ export default function AddExpenseScreen() {
                     </Text>
                   </TouchableOpacity>
                 ))}
-              </ScrollView>
+              </ScrollView>}
             </View>
           )}
 
@@ -247,6 +266,12 @@ export default function AddExpenseScreen() {
             </View>
           </View>
 
+          {splitType === 'equal' && selectedGroup && <View style={styles.field}>
+            <Text style={styles.fieldLabel}>SPLIT BETWEEN</Text>
+            {selectedGroup.members.map(m => <TouchableOpacity key={m.user_id} accessibilityRole="checkbox" accessibilityState={{checked: !excluded.includes(m.user_id)}} onPress={()=>setExcluded(old=>old.includes(m.user_id)?old.filter(x=>x!==m.user_id):[...old,m.user_id])} style={styles.splitInputRow}>
+              <Text style={styles.splitMemberName}>{m.user_id === user?.user_id ? 'You' : m.name}</Text><Feather name={excluded.includes(m.user_id)?'square':'check-square'} size={22} color={Colors.primaryDark}/>
+            </TouchableOpacity>)}
+          </View>}
           {/* Split Details */}
           {splitType !== 'equal' && selectedGroup && (
             <View style={styles.field}>
@@ -302,11 +327,12 @@ export default function AddExpenseScreen() {
             )}
           </View>
 
+          <View style={styles.field}><Text style={styles.fieldLabel}>NOTES (OPTIONAL)</Text><TextInput style={styles.textInput} multiline value={notes} onChangeText={setNotes} placeholder="Add details"/></View>
           {/* Currency */}
           <View style={styles.field}>
             <Text style={styles.fieldLabel}>CURRENCY</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-              {['USD', 'EUR', 'GBP', 'INR', 'JPY', 'CAD', 'AUD'].map((c) => (
+              {['USD', 'EUR', 'GBP', 'INR', 'JPY', 'CAD', 'AUD', 'CHF', 'CNY', 'SGD', 'AED', 'BRL', 'MXN', 'KRW', 'THB'].map((c) => (
                 <TouchableOpacity
                   key={c}
                   testID={`currency-select-${c}`}
