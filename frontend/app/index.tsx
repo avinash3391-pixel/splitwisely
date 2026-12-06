@@ -72,12 +72,14 @@ export default function LoginScreen() {
   };
 
   const handleGoogleLogin=async()=>{
+    const popup=Platform.OS==='web'&&typeof window!=='undefined'?window.open('about:blank','_blank'):null;
+    if(Platform.OS==='web'&&!popup){Alert.alert('Allow popups to sign in with Google');return;}
     setLoading(true);
     try{
       const result=await api.post('/api/auth/google/start',{});
       setGooglePoll(result.poll_token);
-      await Linking.openURL(result.url);
-    }catch(e:any){Alert.alert('Google sign-in failed',e.message);}
+      if(popup){popup.opener=null;popup.location.href=result.url;}else await Linking.openURL(result.url);
+    }catch(e:any){popup?.close();Alert.alert('Google sign-in failed',e.message);}
     finally{setLoading(false);}
   };
   if (authLoading) {
