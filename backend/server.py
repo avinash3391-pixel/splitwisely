@@ -1737,6 +1737,8 @@ async def export_group_summary(group_id: str, request: Request, format: str = "j
     return {**legacy, "group_name": group["name"], "export_date": datetime.now(timezone.utc).isoformat(), "members": list(names.values()), "total_expenses": len(expenses), "total_settlements": len(settlements), "by_currency": breakdown, "expenses": rows}
 
 
+app.include_router(api_router)
+
 @app.on_event("startup")
 async def startup():
     await db.users.create_index("user_id", unique=True)
