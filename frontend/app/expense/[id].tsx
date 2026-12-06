@@ -1,9 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, ScrollView,
   ActivityIndicator, Alert, TextInput, KeyboardAvoidingView, Platform
 } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { useAuth } from '../../src/context/AuthContext';
 import { api } from '../../src/utils/api';
@@ -54,9 +54,7 @@ export default function ExpenseDetailScreen() {
   const [newComment, setNewComment] = useState('');
   const [addingComment, setAddingComment] = useState(false);
 
-  useEffect(() => {
-    fetchExpense();
-  }, [id]);
+  useFocusEffect(useCallback(()=>{void fetchExpense();},[id]));
 
   const fetchExpense = async () => {
     try {
@@ -165,7 +163,7 @@ export default function ExpenseDetailScreen() {
               )}
             </TouchableOpacity>
           ) : (
-            <TouchableOpacity testID="edit-expense-btn" onPress={() => setEditing(true)}>
+            <TouchableOpacity testID="edit-expense-btn" onPress={() => router.push({pathname:'/add-expense',params:{editId:id}})}>
               <Feather name="edit-2" size={20} color={Colors.textPrimary} />
             </TouchableOpacity>
           )}
