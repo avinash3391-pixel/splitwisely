@@ -6,6 +6,9 @@ import {
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { useAuth } from '../src/context/AuthContext';
+import ReceiptItems,{allocateItems} from '../src/components/ReceiptItems';
+import {takeReceiptDraft,type ReceiptItem} from '../src/utils/receiptDraft';
+import {cacheGroups,cachedGroups,saveExpense,operationId} from '../src/utils/offline';
 import { api } from '../src/utils/api';
 import { Colors, Spacing, BorderRadius, Shadows } from '../src/utils/colors';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -27,8 +30,15 @@ const SPLIT_TYPES = [
 export default function AddExpenseScreen() {
   const { user } = useAuth();
   const router = useRouter();
-  const params = useLocalSearchParams<{ groupId?: string; groupName?: string; prefillAmount?: string; prefillDescription?: string; prefillCategory?: string; prefillCurrency?: string }>();
+  const params = useLocalSearchParams<{ groupId?: string; groupName?: string; prefillAmount?: string; prefillDescription?: string; prefillCategory?: string; prefillCurrency?: string; editId?: string }>();
 
+  const [items,setItems]=useState<ReceiptItem[]>([]);
+  const [itemized,setItemized]=useState(false);
+  const [expenseDate,setExpenseDate]=useState(new Date().toISOString().slice(0,10));
+  const [revision,setRevision]=useState(0);
+  const [ready,setReady]=useState(!params.editId);
+  const [currencyRows,setCurrencyRows]=useState<string[]>(['USD','EUR','GBP','INR','JPY','CAD','AUD','CHF','CNY','SGD','AED','BRL','MXN','KRW','THB']);
+  const [currencyFilter,setCurrencyFilter]=useState('');
   const [groups, setGroups] = useState<Group[]>([]);
   const [selectedGroupId, setSelectedGroupId] = useState(params.groupId || '');
   const [description, setDescription] = useState(params.prefillDescription || '');
@@ -38,31 +48,45 @@ export default function AddExpenseScreen() {
   const [paidBy, setPaidBy] = useState(user?.user_id || '');
   const [multiPayer, setMultiPayer] = useState(false);
   const [payerAmounts, setPayerAmounts] = useState<Record<string,string>>({});
+  const [originalParticipants,setOriginalParticipants]=useState<string[]|null>(null);
   const [excluded, setExcluded] = useState<string[]>([]);
   const [notes, setNotes] = useState('');
-  const [splitType, setSplitType] = useState('equal');
+  const [splitType, setSplitType] = useState(user?.default_split || 'equal');
   const [splitValues, setSplitValues] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
   const [categorizing, setCategorizing] = useState(false);
   const [showCategories, setShowCategories] = useState(false);
 
-  useEffect(() => {
-    fetchGroups();
-  }, []);
+  useEffect(()=>{
+    const draft=!params.editId?takeReceiptDraft():null;
+    if(draft){setDescription(draft.description);setAmount(draft.amount);setCurrency(draft.currency);setCategory(draft.category);setItems(draft.items);setItemized(draft.items.length>0);}
+    void fetchGroups();
+    api.get('/api/currencies').then((rows:any[])=>setCurrencyRows(rows.map(r=>r.code))).catch(()=>{});
+    if(params.editId)api.get('/api/expenses/'+params.editId).then(e=>{
+      setSelectedGroupId(e.group_id);setDescription(e.description);setAmount(String(e.amount));setCurrency(e.currency);setCategory(e.category);setNotes(e.notes||'');setPaidBy(e.paid_by);setRevision(e.revision||0);setExpenseDate(e.expense_date||e.created_at.slice(0,10));setSplitType(e.split_type);
+      setMultiPayer((e.payments||[]).length>1);setPayerAmounts(Object.fromEntries((e.payments||[]).map((p:any)=>[p.user_id,String(p.amount)])));
+      setSplitValues(Object.fromEntries(e.splits.map((p:any)=>[p.user_id,String(e.split_type==='percentage'?p.percentage:e.split_type==='shares'?p.shares:p.amount)])));
+      setItems((e.receipt_items||[]).map((p:any)=>({...p,amount:String(p.amount)})));setItemized((e.receipt_items||[]).length>0);
+      setOriginalParticipants(e.splits.map((p:any)=>p.user_id));setReady(true);
+    }).catch(e=>Alert.alert('Unable to edit expense',e.message));
+  },[params.editId]);
 
   const fetchGroups = async () => {
     try {
       const data = await api.get('/api/groups');
-      setGroups(data);
+      const active=data.filter((g:Group)=>!g.archived);
+      setGroups(active);
+      if(user)void cacheGroups(user.user_id,active).catch(()=>{});
       if (!selectedGroupId && data.length > 0) {
         setSelectedGroupId(data[0].group_id);
       }
     } catch (e) {
-      console.error('Fetch groups error:', e);
+      if(user&&!params.editId){const cached=await cachedGroups(user.user_id).catch(()=>[]);setGroups(cached);if(!selectedGroupId&&cached.length)setSelectedGroupId(cached[0].group_id);}
     }
   };
 
   const selectedGroup = groups.find(g => g.group_id === selectedGroupId);
+  useEffect(()=>{if(originalParticipants&&selectedGroup){setExcluded(selectedGroup.members.filter(m=>!originalParticipants.includes(m.user_id)).map(m=>m.user_id));setOriginalParticipants(null);}},[originalParticipants,selectedGroup]);
 
   const aiCategorize = async () => {
     if (!description.trim() || category !== 'Others') return;
@@ -78,21 +102,25 @@ export default function AddExpenseScreen() {
   };
 
   const handleSubmit = async () => {
+    if(!ready||loading)return;
     if (!selectedGroupId) { Alert.alert('Error', 'Select a group'); return; }
     if (!description.trim()) { Alert.alert('Error', 'Enter a description'); return; }
     if (!amount || parseFloat(amount) <= 0) { Alert.alert('Error', 'Enter a valid amount'); return; }
 
     const amountNum = Number(amount);
     if (!Number.isFinite(amountNum) || amountNum <= 0 || !selectedGroup) { Alert.alert('Invalid amount or group'); return; }
-    const members = selectedGroup.members;
+    const members = selectedGroup.members.filter(m=>!m.inactive);
     const payments = multiPayer ? members.map(m => ({user_id:m.user_id, amount:Number(payerAmounts[m.user_id] || 0)})) : [];
     if (multiPayer && (payments.some(p => !Number.isFinite(p.amount) || p.amount < 0) || Math.abs(payments.reduce((sum,p)=>sum+p.amount,0)-amountNum)>0.000001)) {
       Alert.alert('Check payments', 'Payer contributions must match the expense total.'); return;
     }
+    let receipt_items:any[]=[];
+    let mode=splitType;
     let splits: any[] = splitType === 'equal' ? members.filter(m => !excluded.includes(m.user_id)).map(m => ({user_id:m.user_id})) : [];
-    if (splitType === 'equal' && !splits.length) { Alert.alert('Select at least one participant'); return; }
+    if (!itemized && splitType === 'equal' && !splits.length) { Alert.alert('Select at least one participant'); return; }
 
-    if (splitType !== 'equal' && selectedGroup) {
+    if(itemized){try{const allocated=allocateItems(items,currency,members);if(Math.abs(allocated.amount-amountNum)>0.000001)throw new Error('Receipt lines must match the bill total.');splits=allocated.splits;receipt_items=allocated.items;mode='exact';}catch(e:any){Alert.alert('Check receipt items',e.message);return;}}
+    else if (splitType !== 'equal' && selectedGroup) {
       const members = selectedGroup.members;
       if (splitType === 'percentage') {
         let totalPct = 0;
@@ -125,7 +153,7 @@ export default function AddExpenseScreen() {
 
     setLoading(true);
     try {
-      await api.post('/api/expenses', {
+      const payload={
         group_id: selectedGroupId,
         description: description.trim(),
         amount: amountNum,
@@ -134,10 +162,11 @@ export default function AddExpenseScreen() {
         paid_by: paidBy || user?.user_id,
         payments,
         notes: notes.trim(),
-        split_type: splitType,
-        splits,
-      });
-      router.back();
+        split_type: mode,
+        splits,receipt_items,expense_date:expenseDate,
+      };
+      if(params.editId){await api.put('/api/expenses/'+params.editId,{...payload,revision});router.back();}
+      else if(user){const result=await saveExpense(user.user_id,{...payload,operation_id:operationId()});if(result==='queued')Alert.alert('Saved offline','Your expense will synchronize when the connection returns.');router.back();}
     } catch (e:any) {
       Alert.alert('Could not save expense', e.message || 'Please try again');
     } finally {
@@ -156,8 +185,8 @@ export default function AddExpenseScreen() {
           <TouchableOpacity testID="close-add-expense" onPress={() => router.back()}>
             <Feather name="x" size={24} color={Colors.textPrimary} />
           </TouchableOpacity>
-          <Text style={styles.headerTitle}>Add Expense</Text>
-          <TouchableOpacity testID="submit-expense-btn" onPress={handleSubmit} disabled={loading}>
+          <Text style={styles.headerTitle}>{params.editId?'Edit Expense':'Add Expense'}</Text>
+          <TouchableOpacity testID="submit-expense-btn" onPress={handleSubmit} disabled={loading||!ready}>
             {loading ? (
               <ActivityIndicator size="small" color={Colors.success} />
             ) : (
@@ -207,7 +236,7 @@ export default function AddExpenseScreen() {
                   key={g.group_id}
                   testID={`select-group-${g.group_id}`}
                   style={[styles.chip, selectedGroupId === g.group_id && styles.chipActive]}
-                  onPress={() => {setSelectedGroupId(g.group_id);setExcluded([]);setSplitValues({});setPayerAmounts({});setPaidBy(user?.user_id || '');}}
+                  disabled={!!params.editId} onPress={() => {setSelectedGroupId(g.group_id);setExcluded([]);setSplitValues({});setPayerAmounts({});setPaidBy(user?.user_id || '');setItems(old=>old.map(i=>({...i,participants:[]})));}}
                   activeOpacity={0.7}
                 >
                   <Text style={[styles.chipText, selectedGroupId === g.group_id && styles.chipTextActive]}>
@@ -246,6 +275,9 @@ export default function AddExpenseScreen() {
             </View>
           )}
 
+          <View style={styles.field}><Text style={styles.fieldLabel}>EXPENSE DATE</Text><TextInput style={styles.textInput} value={expenseDate} onChangeText={setExpenseDate} placeholder="YYYY-MM-DD"/></View>
+          <TouchableOpacity onPress={()=>setItemized(v=>!v)} style={{paddingVertical:12}}><Text style={{color:Colors.primaryDark,fontWeight:'700'}}>{itemized?'✓ Itemized receipt · use ordinary split instead':'Split individual receipt items'}</Text></TouchableOpacity>
+          {itemized&&selectedGroup&&<ReceiptItems items={items} setItems={setItems} members={selectedGroup.members.filter(m=>!m.inactive)} currency={currency}/>}
           {/* Split Type */}
           <View style={styles.field}>
             <Text style={styles.fieldLabel}>SPLIT TYPE</Text>
@@ -266,14 +298,14 @@ export default function AddExpenseScreen() {
             </View>
           </View>
 
-          {splitType === 'equal' && selectedGroup && <View style={styles.field}>
+          {!itemized && splitType === 'equal' && selectedGroup && <View style={styles.field}>
             <Text style={styles.fieldLabel}>SPLIT BETWEEN</Text>
             {selectedGroup.members.map(m => <TouchableOpacity key={m.user_id} accessibilityRole="checkbox" accessibilityState={{checked: !excluded.includes(m.user_id)}} onPress={()=>setExcluded(old=>old.includes(m.user_id)?old.filter(x=>x!==m.user_id):[...old,m.user_id])} style={styles.splitInputRow}>
               <Text style={styles.splitMemberName}>{m.user_id === user?.user_id ? 'You' : m.name}</Text><Feather name={excluded.includes(m.user_id)?'square':'check-square'} size={22} color={Colors.primaryDark}/>
             </TouchableOpacity>)}
           </View>}
           {/* Split Details */}
-          {splitType !== 'equal' && selectedGroup && (
+          {!itemized && splitType !== 'equal' && selectedGroup && (
             <View style={styles.field}>
               <Text style={styles.fieldLabel}>
                 {splitType === 'percentage' ? 'PERCENTAGES (must total 100%)' :
@@ -330,9 +362,10 @@ export default function AddExpenseScreen() {
           <View style={styles.field}><Text style={styles.fieldLabel}>NOTES (OPTIONAL)</Text><TextInput style={styles.textInput} multiline value={notes} onChangeText={setNotes} placeholder="Add details"/></View>
           {/* Currency */}
           <View style={styles.field}>
-            <Text style={styles.fieldLabel}>CURRENCY</Text>
+            <Text style={styles.fieldLabel}>CURRENCY · {currency}</Text>
+            <TextInput style={styles.textInput} value={currencyFilter} onChangeText={setCurrencyFilter} autoCapitalize="characters" placeholder="Find currency code"/>
             <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-              {['USD', 'EUR', 'GBP', 'INR', 'JPY', 'CAD', 'AUD', 'CHF', 'CNY', 'SGD', 'AED', 'BRL', 'MXN', 'KRW', 'THB'].map((c) => (
+              {currencyRows.filter(c=>c.includes(currencyFilter.toUpperCase())).map((c) => (
                 <TouchableOpacity
                   key={c}
                   testID={`currency-select-${c}`}
