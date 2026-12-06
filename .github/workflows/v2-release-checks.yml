@@ -48,7 +48,14 @@ jobs:
         with:
           node-version: '22'
       - run: npm install --no-audit --no-fund
-      - run: npx expo export --platform web
+      - run: npx expo export --platform web --output-dir dist-web
+        env:
+          EXPO_PUBLIC_BACKEND_URL: http://localhost:8000
+          EXPO_PUBLIC_APP_URL: http://localhost:8081
+      - run: npx expo export --platform android --output-dir dist-android
+        env:
+          EXPO_PUBLIC_BACKEND_URL: http://10.0.2.2:8000
+      - run: npx expo export --platform ios --output-dir dist-ios
         env:
           EXPO_PUBLIC_BACKEND_URL: http://localhost:8000
           EXPO_PUBLIC_APP_URL: http://localhost:8081
