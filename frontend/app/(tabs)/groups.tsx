@@ -118,6 +118,9 @@ export default function GroupsScreen() {
           </TouchableOpacity>
         </View>
 
+        <TouchableOpacity accessibilityRole="button" onPress={() => router.push('/join' as any)} style={{padding: 12, marginBottom: 12, borderWidth: 1, borderColor: Colors.border, borderRadius: 12}}>
+          <Text style={{color: Colors.primary, fontWeight: '600'}}>Join with invitation link or code</Text>
+        </TouchableOpacity>
         {groups.length === 0 ? (
           <View style={styles.emptyState}>
             <Feather name="users" size={48} color={Colors.border} />
