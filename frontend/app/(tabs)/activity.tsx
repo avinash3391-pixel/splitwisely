@@ -1,8 +1,8 @@
 import React, { useState, useCallback } from 'react';
 import {
-  View, Text, StyleSheet, ScrollView, ActivityIndicator, RefreshControl
+  View, Text, StyleSheet, ScrollView, ActivityIndicator, RefreshControl, TouchableOpacity
 } from 'react-native';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { api } from '../../src/utils/api';
 import { Colors, Spacing } from '../../src/utils/colors';
@@ -10,6 +10,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Activity } from '../../src/types';
 
 export default function ActivityScreen() {
+  const router=useRouter();
   const [activities, setActivities] = useState<Activity[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -88,7 +89,7 @@ export default function ActivityScreen() {
           />
         }
       >
-        <Text style={styles.title}>Activity</Text>
+        <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between'}}><Text style={styles.title}>Activity</Text><TouchableOpacity accessibilityLabel="Open notifications" onPress={()=>router.push('/notifications' as any)} style={{padding:12}}><Feather name="bell" size={24} color={Colors.primaryDark}/></TouchableOpacity></View>
 
         {activities.length === 0 ? (
           <View style={styles.emptyState}>
