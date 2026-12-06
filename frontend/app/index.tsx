@@ -9,7 +9,6 @@ import { useAuth } from '../src/context/AuthContext';
 import { api } from '../src/utils/api';
 import { postLoginRoute } from '../src/utils/invites';
 import { Colors, Spacing, BorderRadius } from '../src/utils/colors';
-import * as WebBrowser from 'expo-web-browser';
 import * as Linking from 'expo-linking';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -21,7 +20,6 @@ export default function LoginScreen() {
   const { user, login, loading: authLoading } = useAuth();
   const router = useRouter();
   const navigationState = useRootNavigationState();
-  const callbackProcessed = useRef(false);
   const hasNavigated = useRef(false);
 
   useEffect(() => {
@@ -42,118 +40,20 @@ export default function LoginScreen() {
     }
   }, [user, navigationState?.key]);
 
-  const processSessionId = async (sessionId: string) => {
-    if (callbackProcessed.current) return;
-    callbackProcessed.current = true;
+  const [googleAvailable,setGoogleAvailable]=useState(false);
+  const [googlePoll,setGooglePoll]=useState('');
+  useEffect(()=>{api.get('/api/auth/google/available').then(r=>setGoogleAvailable(r.available)).catch(()=>{});},[]);
+  async function completeGoogle(token:string){
     setLoading(true);
-    try {
-      const data = await api.post('/api/auth/google-session', { session_id: sessionId });
-      await login(data.token, { user_id: data.user_id, email: data.email, name: data.name });
+    try{
+      const data=await api.post('/api/auth/google/finish',{poll_token:token});
+      if(data.status==='pending'){Alert.alert('Google sign-in','Complete sign-in in the browser, then tap Finish.');return;}
+      setGooglePoll('');
+      await login(data.token,{user_id:data.user_id,email:data.email,name:data.name});
       router.replace(await postLoginRoute() as any);
-    } catch (e: any) {
-      callbackProcessed.current = false;
-      Alert.alert('Error', 'Google sign-in failed. Please try again.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const extractSessionId = (url: string): string | null => {
-    if (!url) return null;
-    console.log('Extracting session_id from URL:', url);
-    
-    // Check hash fragment: ...#session_id=xxx or ...#/session_id=xxx
-    const hashMatch = url.match(/[#&?]session_id=([^&]+)/);
-    if (hashMatch) {
-      console.log('Found session_id in hash:', hashMatch[1]);
-      return decodeURIComponent(hashMatch[1]);
-    }
-    
-    // Check query params: ...?session_id=xxx
-    try {
-      const urlObj = new URL(url);
-      const sid = urlObj.searchParams.get('session_id');
-      if (sid) {
-        console.log('Found session_id in query params:', sid);
-        return decodeURIComponent(sid);
-      }
-      // Also check hash as URLSearchParams
-      if (urlObj.hash) {
-        const hashString = urlObj.hash.substring(1);
-        // Handle both #session_id=xxx and #/path?session_id=xxx
-        const hashParams = new URLSearchParams(hashString.replace(/^\/?\??/, ''));
-        const hsid = hashParams.get('session_id');
-        if (hsid) {
-          console.log('Found session_id in hash params:', hsid);
-          return decodeURIComponent(hsid);
-        }
-        // Also try parsing as direct key=value
-        const directMatch = hashString.match(/session_id=([^&]+)/);
-        if (directMatch) {
-          console.log('Found session_id direct in hash:', directMatch[1]);
-          return decodeURIComponent(directMatch[1]);
-        }
-      }
-    } catch (e) {
-      console.log('URL parsing error:', e);
-    }
-    
-    // Last resort: try raw regex on the full URL
-    const rawMatch = url.match(/session_id=([^&\s#]+)/);
-    if (rawMatch) {
-      console.log('Found session_id via raw regex:', rawMatch[1]);
-      return decodeURIComponent(rawMatch[1]);
-    }
-    
-    console.log('No session_id found in URL');
-    return null;
-  };
-
-  useEffect(() => {
-    const checkOAuthCallback = async () => {
-      // Web: Check current URL for session_id
-      if (Platform.OS === 'web' && typeof window !== 'undefined') {
-        const fullUrl = window.location.href;
-        const sessionId = extractSessionId(fullUrl);
-        if (sessionId) {
-          // Clean up URL
-          window.history.replaceState(null, '', window.location.pathname);
-          await processSessionId(sessionId);
-          return;
-        }
-      }
-
-      // Native: Check initial URL via Linking
-      try {
-        const initialUrl = await Linking.getInitialURL();
-        console.log('Initial URL on mount:', initialUrl);
-        if (initialUrl) {
-          const sessionId = extractSessionId(initialUrl);
-          if (sessionId) {
-            console.log('Processing session from initial URL');
-            await processSessionId(sessionId);
-          }
-        }
-      } catch (e) {
-        console.log('Error getting initial URL:', e);
-      }
-    };
-
-    checkOAuthCallback();
-
-    // Listen for URL changes (native deep link callback)
-    const subscription = Linking.addEventListener('url', (event) => {
-      console.log('URL event received:', event.url);
-      const sessionId = extractSessionId(event.url);
-      if (sessionId) {
-        console.log('Processing session from URL event');
-        processSessionId(sessionId);
-      }
-    });
-
-    return () => subscription.remove();
-  }, []);
-
+    }catch(e:any){setGooglePoll('');Alert.alert('Google sign-in failed',e.message);}
+    finally{setLoading(false);}
+  }
   const handleLogin = async () => {
     if (!email || !password) {
       Alert.alert('Error', 'Please fill in all fields');
@@ -171,56 +71,15 @@ export default function LoginScreen() {
     }
   };
 
-  const handleGoogleLogin = async () => {
-    if (Platform.OS === 'web' && typeof window !== 'undefined') {
-      // Use only origin for redirect URL (no pathname)
-      const redirectUrl = window.location.origin;
-      window.location.href = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(redirectUrl)}`;
-    } else {
-      setLoading(true);
-      try {
-        // Use Linking.createURL for mobile redirect
-        const redirectUrl = Linking.createURL('/');
-        console.log('OAuth redirect URL:', redirectUrl);
-        
-        const authUrl = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(redirectUrl)}`;
-        console.log('Opening auth URL:', authUrl);
-        
-        const result = await WebBrowser.openAuthSessionAsync(authUrl, redirectUrl);
-        console.log('WebBrowser result:', JSON.stringify(result));
-        
-        if (result.type === 'success' && result.url) {
-          console.log('Success URL:', result.url);
-          const sessionId = extractSessionId(result.url);
-          console.log('Extracted session_id:', sessionId);
-          if (sessionId) {
-            await processSessionId(sessionId);
-          } else {
-            Alert.alert('Error', 'Could not extract session from Google sign-in response.');
-          }
-        } else if (result.type === 'cancel') {
-          console.log('User cancelled Google sign-in');
-          // User cancelled - don't show error
-        } else if (result.type === 'dismiss') {
-          console.log('Browser was dismissed');
-          // Check if we got a session via deep link already
-          if (!callbackProcessed.current) {
-            // Give a moment for deep link to fire
-            await new Promise(resolve => setTimeout(resolve, 1000));
-            if (!callbackProcessed.current) {
-              Alert.alert('Info', 'Sign-in was interrupted. Please try again.');
-            }
-          }
-        }
-      } catch (e: any) {
-        console.error('Google OAuth error:', e);
-        Alert.alert('Error', 'Google sign-in failed. Please try again.');
-      } finally {
-        setLoading(false);
-      }
-    }
+  const handleGoogleLogin=async()=>{
+    setLoading(true);
+    try{
+      const result=await api.post('/api/auth/google/start',{});
+      setGooglePoll(result.poll_token);
+      await Linking.openURL(result.url);
+    }catch(e:any){Alert.alert('Google sign-in failed',e.message);}
+    finally{setLoading(false);}
   };
-
   if (authLoading) {
     return (
       <View style={styles.loadingContainer}>
@@ -301,16 +160,11 @@ export default function LoginScreen() {
               <View style={styles.dividerLine} />
             </View>
 
-            <TouchableOpacity
-              testID="google-login-button"
-              style={styles.googleBtn}
-              onPress={handleGoogleLogin}
-              disabled={loading}
-              activeOpacity={0.7}
-            >
-              <Feather name="globe" size={20} color={Colors.primary} />
-              <Text style={styles.googleBtnText}>Continue with Google</Text>
-            </TouchableOpacity>
+            {googleAvailable && <TouchableOpacity testID="google-login-button" style={styles.googleBtn} onPress={()=>googlePoll?completeGoogle(googlePoll):handleGoogleLogin()} disabled={loading}>
+              <Feather name="globe" size={20} color={Colors.primary}/>
+              <Text style={styles.googleBtnText}>{googlePoll?'Finish Google sign-in':'Continue with Google'}</Text>
+            </TouchableOpacity>}
+            {googlePoll?<TouchableOpacity onPress={()=>setGooglePoll('')}><Text style={{textAlign:'center',color:Colors.secondary}}>Cancel Google sign-in</Text></TouchableOpacity>:null}
 
             <TouchableOpacity
               testID="phone-login-button"
