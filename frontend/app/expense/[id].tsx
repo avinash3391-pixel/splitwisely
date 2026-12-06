@@ -28,6 +28,7 @@ interface ExpenseDetail {
   category: string;
   paid_by: string;
   paid_by_name: string;
+  payments?: {user_id:string;amount:number;name:string}[];
   split_type: string;
   splits: { user_id: string; amount: number; name: string }[];
   notes: string;
@@ -44,6 +45,8 @@ export default function ExpenseDetailScreen() {
   const [editDesc, setEditDesc] = useState('');
   const [editAmount, setEditAmount] = useState('');
   const [editNotes, setEditNotes] = useState('');
+  const [editPayments, setEditPayments] = useState<Record<string,string>>({});
+  const [editSplits, setEditSplits] = useState<Record<string,string>>({});
   const [saving, setSaving] = useState(false);
   const [comments, setComments] = useState<any[]>([]);
   const [newComment, setNewComment] = useState('');
@@ -64,6 +67,8 @@ export default function ExpenseDetailScreen() {
       setEditDesc(data.description);
       setEditAmount(data.amount.toString());
       setEditNotes(data.notes || '');
+      setEditPayments(Object.fromEntries((data.payments || []).map((p:any)=>[p.user_id,String(p.amount)])));
+      setEditSplits(Object.fromEntries(data.splits.map((p:any)=>[p.user_id,String(p.amount)])));
     } catch (e) {
       console.error('Fetch expense error:', e);
     } finally {
@@ -82,6 +87,8 @@ export default function ExpenseDetailScreen() {
         description: editDesc.trim(),
         amount: parseFloat(editAmount),
         notes: editNotes,
+        ...(expense && (expense.payments?.length || 0) > 1 ? {payments: expense.payments!.map(p=>({user_id:p.user_id,amount:Number(editPayments[p.user_id])}))} : {}),
+        ...(expense?.split_type === 'exact' ? {splits:expense.splits.map(p=>({user_id:p.user_id,amount:Number(editSplits[p.user_id])}))}: {}),
       });
       await fetchExpense();
       setEditing(false);
@@ -208,7 +215,7 @@ export default function ExpenseDetailScreen() {
             <View style={styles.infoRow}>
               <Text style={styles.infoLabel}>Paid by</Text>
               <Text style={styles.infoValue}>
-                {expense.paid_by === user?.user_id ? 'You' : expense.paid_by_name}
+                {(expense.payments?.length || 0) > 1 ? 'Multiple payers' : expense.paid_by === user?.user_id ? 'You' : expense.paid_by_name}
               </Text>
             </View>
             <View style={styles.infoRow}>
@@ -221,6 +228,10 @@ export default function ExpenseDetailScreen() {
             </View>
           </View>
 
+          {(expense.payments?.length || 0) > 1 && <View style={styles.section}><Text style={styles.sectionTitle}>PAYER CONTRIBUTIONS</Text>
+            {expense.payments!.map(p => <View key={p.user_id} style={styles.splitRow}><Text style={styles.splitName}>{p.name}</Text>
+            {editing ? <TextInput accessibilityLabel={'Contribution by '+p.name} style={styles.editDescInput} keyboardType="decimal-pad" value={editPayments[p.user_id]} onChangeText={v=>setEditPayments(old=>({...old,[p.user_id]:v}))}/> : <Text style={styles.splitAmount}>{expense.currency} {p.amount.toFixed(2)}</Text>}</View>)}
+          </View>}
           {/* Split Details */}
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>SPLIT BREAKDOWN</Text>
@@ -232,9 +243,7 @@ export default function ExpenseDetailScreen() {
                 <Text style={styles.splitName}>
                   {split.user_id === user?.user_id ? 'You' : split.name}
                 </Text>
-                <Text style={styles.splitAmount}>
-                  {expense.currency} {split.amount.toFixed(2)}
-                </Text>
+                {editing && expense.split_type === 'exact' ? <TextInput accessibilityLabel={'Share for '+split.name} style={styles.editDescInput} keyboardType="decimal-pad" value={editSplits[split.user_id]} onChangeText={v=>setEditSplits(old=>({...old,[split.user_id]:v}))}/> : <Text style={styles.splitAmount}>{expense.currency} {split.amount.toFixed(2)}</Text>}
               </View>
             ))}
           </View>
