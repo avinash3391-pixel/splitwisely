@@ -7,6 +7,7 @@ import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { useAuth } from '../../src/context/AuthContext';
 import { api } from '../../src/utils/api';
+import { inviteUrl } from '../../src/utils/invites';
 import { Colors, Spacing, BorderRadius, Shadows, getCurrencySymbol } from '../../src/utils/colors';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Group, Expense } from '../../src/types';
@@ -80,11 +81,13 @@ export default function GroupDetailScreen() {
   const shareInviteLink = async () => {
     try {
       const result = await api.post(`/api/groups/${id}/invite-link`, {});
-      const message = `Join my group "${result.group_name}" on Splitwisely! Use invite code: ${result.invite_code}`;
+      const message = `Join my group "${result.group_name}" on Splitwisely! Open ${inviteUrl(result.invite_code)} or enter code ${result.invite_code}`;
       if (Platform.OS === 'web') {
         if (navigator.clipboard) {
           await navigator.clipboard.writeText(message);
           Alert.alert('Copied!', 'Invite link copied to clipboard');
+        } else {
+          Alert.alert('Invite link', inviteUrl(result.invite_code));
         }
       } else {
         await Share.share({ message });
