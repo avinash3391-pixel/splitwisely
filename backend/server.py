@@ -2133,8 +2133,24 @@ account_group_routes.install(sys.modules[__name__])
 receipt_fx_routes.install(sys.modules[__name__])
 app.include_router(api_router)
 
+@app.get("/health")
+async def health():
+    try:
+        await db.command("ping")
+        return {"status":"ok"}
+    except Exception:
+        raise HTTPException(503,"Database unavailable")
+
 @app.on_event("startup")
 async def startup():
+    if PRODUCTION:
+        if not os.getenv('MONGO_URL') or not os.getenv('DB_NAME'):
+            raise RuntimeError('Production requires explicit Mongo configuration')
+        origins=[x.strip() for x in os.getenv('CORS_ORIGINS','').split(',') if x.strip()]
+        if not origins or any(not x.startswith('https://') for x in origins):
+            raise RuntimeError('Production requires explicit HTTPS CORS origins')
+        if not SMTP_ENABLED:
+            raise RuntimeError('Production email verification and recovery require SMTP')
     await db.users.create_index("user_id", unique=True)
     await db.users.create_index("google_sub",unique=True,sparse=True)
     await db.google_flows.create_index("state",unique=True)
