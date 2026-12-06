@@ -84,9 +84,9 @@ export default function GroupsScreen() {
     }
   };
 
-  const formatBalance = (amount: number) => {
-    if (amount > 0) return `+$${amount.toFixed(2)}`;
-    if (amount < 0) return `-$${Math.abs(amount).toFixed(2)}`;
+  const formatBalance = (amount: number, currency = 'USD') => {
+    if (amount > 0) return `+${currency} ${amount.toFixed(2)}`;
+    if (amount < 0) return `-${currency} ${Math.abs(amount).toFixed(2)}`;
     return 'Settled';
   };
 
@@ -155,15 +155,9 @@ export default function GroupsScreen() {
                   {group.members.length} member{group.members.length !== 1 ? 's' : ''}
                 </Text>
               </View>
-              <Text style={[
-                styles.groupBalance,
-                {
-                  color: (group.your_balance || 0) > 0 ? Colors.success :
-                    (group.your_balance || 0) < 0 ? Colors.danger : Colors.secondary
-                }
-              ]}>
-                {formatBalance(group.your_balance || 0)}
-              </Text>
+              <View>
+                {(group.your_balances || []).length ? group.your_balances!.map(b => <Text key={b.currency} style={[styles.groupBalance, {color:b.balance > 0 ? Colors.success : Colors.danger}]}>{formatBalance(b.balance, b.currency)}</Text>) : <Text style={styles.groupBalance}>Settled</Text>}
+              </View>
             </TouchableOpacity>
           ))
         )}
