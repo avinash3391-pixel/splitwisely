@@ -129,6 +129,9 @@ class ExpenseCreate(BaseModel):
     split_type: str = "equal"
     splits: List[Dict] = []
     notes: str = ""
+    operation_id: Optional[str] = None
+    expense_date: Optional[str] = None
+    receipt_items: List[Dict] = Field(default_factory=list)
 
 class SettlementCreate(BaseModel):
     group_id: str
@@ -162,6 +165,15 @@ CURRENCIES = [
     {"code": "THB", "symbol": "฿", "name": "Thai Baht"},
 ]
 
+# Supported tender currencies with zero or two decimal places. Three-decimal
+# currencies are deliberately excluded until every legacy UI/ledger is migrated.
+from babel.numbers import get_currency_name, get_currency_symbol, get_currency_precision
+EXTRA_CODES = "AFN ALL AMD ANG AOA ARS AWG AZN BAM BBD BDT BGN BIF BMD BND BOB BSD BTN BWP BYN BZD CDF CLP COP CRC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB FJD FKP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HTG HUF IDR ILS IQD IRR ISK JMD KES KGS KHR KMF KYD KZT LAK LBP LKR LRD LSL MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MYR MZN NAD NGN NIO NOK NPR NZD PAB PEN PGK PHP PKR PLN PYG QAR RON RSD RUB RWF SAR SBD SCR SDG SEK SHP SLE SOS SRD SSP STN SVC SYP SZL TJS TMT TOP TRY TTD TWD TZS UAH UGX UYU UZS VES VND VUV WST XAF XCD XOF XPF YER ZAR ZMW"
+for code in EXTRA_CODES.split():
+    if code not in {c["code"] for c in CURRENCIES} and get_currency_precision(code) in (0,2):
+        CURRENCIES.append({"code":code,"name":get_currency_name(code,locale="en"),"symbol":get_currency_symbol(code,locale="en")})
+CURRENCIES.sort(key=lambda row:row["code"])
+
 # ─── AUTH HELPER ──────────────────────────────────────────
 async def get_current_user(request: Request) -> dict:
     token = None
@@ -186,7 +198,7 @@ async def get_current_user(request: Request) -> dict:
         raise HTTPException(status_code=401, detail="Session expired")
 
     user = await db.users.find_one({"user_id": session["user_id"]}, {"_id": 0})
-    if not user:
+    if not user or user.get("deleted_at"):
         raise HTTPException(status_code=401, detail="User not found")
     return user
 
@@ -211,7 +223,7 @@ async def require_expense(expense_id: str, user: dict, include_deleted: bool = F
 def amount_units(value, currency: str = "USD", positive: bool = True) -> int:
     if currency not in {c["code"] for c in CURRENCIES}:
         raise HTTPException(400, "Unsupported currency")
-    scale = 1 if currency in {"JPY", "KRW"} else 100
+    scale = 10 ** get_currency_precision(currency)
     try:
         d = Decimal(str(value))
         units = d * scale
@@ -238,7 +250,7 @@ def validated_payments(amount, currency, paid_by, payments, member_ids):
     return [{"user_id": uid, "amount": units_amount(n, currency)} for uid, n in zip(ids, parts) if n > 0]
 
 def units_amount(units: int, currency: str) -> float:
-    return units / (1 if currency in {"JPY", "KRW"} else 100)
+    return units / (10 ** get_currency_precision(currency))
 
 def validated_splits(amount, currency, split_type, raw_splits, member_ids):
     total = amount_units(amount, currency)
@@ -747,7 +759,8 @@ async def notification_worker():
                     break
                 query = {"_id": row["_id"], "attempts": row["attempts"]}
                 try:
-                    devices = await db.push_devices.find({"user_id": row["user_id"]}, {"_id": 0}).to_list(100)
+                    recipient=await db.users.find_one({"user_id":row["user_id"],"deleted_at":{"$exists":False}},{"notification_preferences":1})
+                    devices = await db.push_devices.find({"user_id": row["user_id"]}, {"_id": 0}).to_list(100) if recipient and recipient.get("notification_preferences",{}).get("push_enabled",True) else []
                     if not devices:
                         status = "no_device"
                     else:
@@ -1011,6 +1024,7 @@ async def get_group(group_id: str, request: Request):
 async def add_group_member(group_id: str, request: Request):
     user = await get_current_user(request)
     authorized = await require_group(group_id, user)
+    if authorized.get("archived"): raise HTTPException(409,"Group is archived")
     if authorized.get("kind") == "friend":
         raise HTTPException(400, "A private friendship cannot have more members")
     body = await request.json()
@@ -1059,29 +1073,43 @@ async def delete_group(group_id: str, request: Request):
 @api_router.post("/expenses")
 async def create_expense(data: ExpenseCreate, request: Request):
     user = await get_current_user(request)
-    group = await db.groups.find_one({"group_id": data.group_id}, {"_id": 0})
-    if not group:
-        raise HTTPException(status_code=404, detail="Group not found")
-
-    expense_id = f"exp_{uuid.uuid4().hex[:12]}"
-    member_ids = [m["user_id"] for m in group["members"]]
-
-    await require_group(data.group_id, user)
+    group = await require_group(data.group_id,user)
+    fingerprint = hashlib.sha256(json.dumps(data.model_dump(),sort_keys=True,separators=(",",":"),allow_nan=False).encode()).hexdigest() if data.operation_id else None
+    if data.operation_id:
+        if not re.fullmatch(r"[A-Za-z0-9_-]{16,100}",data.operation_id):
+            raise HTTPException(400,"Invalid operation ID")
+        expense_id = "exp_op_" + hashlib.sha256((user["user_id"]+":"+data.operation_id).encode()).hexdigest()
+        existing = await db.expenses.find_one({"expense_id":expense_id},{"_id":0,"history":0})
+        if existing:
+            if existing.get("operation_fingerprint")!=fingerprint: raise HTTPException(409,"Operation ID already used with different data")
+            return existing
+    else:
+        expense_id = f"exp_{uuid.uuid4().hex[:12]}"
+    if group.get("archived"): raise HTTPException(409,"Group is archived")
+    member_ids = [m["user_id"] for m in group["members"] if not m.get("inactive")]
     payments = validated_payments(data.amount, data.currency, data.paid_by, data.payments, member_ids)
     if not data.description.strip():
         raise HTTPException(400, "Description required")
     splits = validated_splits(data.amount, data.currency, data.split_type, data.splits, member_ids)
+    receipt_items = validate_receipt_items(data.receipt_items,data.amount,data.currency,splits,member_ids)
+    expense_date = validated_expense_date(data.expense_date)
 
     expense = {
         "expense_id": expense_id, "group_id": data.group_id,
         "description": data.description, "amount": data.amount,
         "currency": data.currency, "category": data.category,
         "paid_by": payments[0]["user_id"], "payments": payments, "split_type": data.split_type,
-        "splits": splits, "notes": data.notes,
+        "splits": splits, "notes": data.notes, "receipt_items":receipt_items, "expense_date":expense_date,
         "created_by": user["user_id"],
         "created_at": datetime.now(timezone.utc)
     }
-    await db.expenses.insert_one(expense)
+    if fingerprint: expense["operation_fingerprint"]=fingerprint
+    try:
+        await db.expenses.insert_one(expense)
+    except DuplicateKeyError:
+        existing=await db.expenses.find_one({"expense_id":expense_id},{"_id":0,"history":0})
+        if fingerprint and existing and existing.get("operation_fingerprint")==fingerprint: return existing
+        raise HTTPException(409,"Expense ID conflict")
 
     payer_name = "Multiple people" if len(payments) > 1 else next((m["name"] for m in group["members"] if m["user_id"] == payments[0]["user_id"]), "Someone")
     await add_activity(
@@ -1150,7 +1178,8 @@ async def delete_expense(expense_id: str, request: Request):
 async def create_settlement(data: SettlementCreate, request: Request):
     user = await get_current_user(request)
     group = await require_group(data.group_id, user)
-    ids = {m["user_id"] for m in group["members"]}
+    if group.get("archived"): raise HTTPException(409,"Group is archived")
+    ids = {m["user_id"] for m in group["members"] if not m.get("inactive")}
     if data.from_user == data.to_user or not {data.from_user, data.to_user}.issubset(ids) or user["user_id"] not in {data.from_user, data.to_user}:
         raise HTTPException(400, "Settlement must involve you and another group member")
     amount_units(data.amount, data.currency)
@@ -1240,7 +1269,7 @@ async def compute_currency_balances(group_ids: List[str]) -> dict:
             add(exp["group_id"], currency, payment["user_id"], ledger_cents(payment["amount"]))
         for split in exp["splits"]:
             add(exp["group_id"], currency, split["user_id"], -ledger_cents(split["amount"]))
-    async for stl in db.settlements.find({"group_id": {"$in": group_ids}}, {"_id": 0}):
+    async for stl in db.settlements.find({"group_id": {"$in": group_ids}, "voided_at":{"$exists":False}}, {"_id": 0}):
         currency = stl.get("currency", "USD")
         units = ledger_cents(stl["amount"])
         add(stl["group_id"], currency, stl["from_user"], units)
@@ -1584,6 +1613,8 @@ async def update_expense(expense_id: str, request: Request):
             update[field] = body[field]
 
     group = await require_group(expense["group_id"], user)
+    if group.get("archived"): raise HTTPException(409,"Group is archived")
+    if "expense_date" in body: update["expense_date"]=validated_expense_date(body["expense_date"])
     currency = update.get("currency", expense["currency"])
     amount = update.get("amount", expense["amount"])
     amount_units(amount, currency)
@@ -1606,6 +1637,8 @@ async def update_expense(expense_id: str, request: Request):
             raise HTTPException(400, "Provide updated exact splits")
         update.update({"split_type": split_type, "paid_by": payments[0]["user_id"], "payments": payments, "splits": validated_splits(amount, currency, split_type, raw, member_ids)})
 
+    if "receipt_items" in body or any(k in body for k in ("amount","currency","splits","split_type")):
+        update["receipt_items"]=validate_receipt_items(body.get("receipt_items",expense.get("receipt_items",[])),amount,currency,update.get("splits",expense["splits"]),[m["user_id"] for m in group["members"]])
     if update:
         result = await db.expenses.update_one({**expense_revision_filter(expense), "deleted_at": {"$exists": False}},
             {"$set": update, "$inc": {"revision": 1}, "$push": {"history": expense_audit(expense, user, "edited")}})
@@ -1719,7 +1752,8 @@ async def materialize_recurring(rec, now):
     group = await db.groups.find_one({"group_id": rec["group_id"]}, {"_id": 0})
     if not group:
         raise HTTPException(404, "Group not found")
-    member_ids = [m["user_id"] for m in group["members"]]
+    if group.get("archived"): raise HTTPException(409,"Group is archived")
+    member_ids = [m["user_id"] for m in group["members"] if not m.get("inactive")]
     if rec["paid_by"] not in member_ids:
         raise HTTPException(409, "Schedule payer is no longer a member")
     split_type = rec.get("split_type", "equal")
@@ -1821,6 +1855,7 @@ async def search_expenses(request: Request, q: str = "", category: str = "", min
 async def create_invite_link(group_id: str, request: Request):
     user = await get_current_user(request)
     authorized = await require_group(group_id, user)
+    if authorized.get("archived"): raise HTTPException(409,"Group is archived")
     if authorized.get("kind") == "friend":
         raise HTTPException(400, "Private friendships cannot be shared")
     group = await db.groups.find_one({"group_id": group_id}, {"_id": 0})
@@ -1862,6 +1897,7 @@ async def join_via_invite(invite_code: str, request: Request):
     if not group:
         raise HTTPException(status_code=404, detail="Group not found")
 
+    if group.get("archived"): raise HTTPException(409,"Group is archived")
     if any(m["user_id"] == user["user_id"] for m in group["members"]):
         return {"message": "Already a member", "group_id": group["group_id"]}
 
@@ -1988,7 +2024,7 @@ async def convert_currency(request: Request):
     if source not in rates or target not in rates:
         raise HTTPException(400, "Unsupported currency pair")
     rate = Decimal(str(rates[target])) / Decimal(str(rates[source]))
-    scale = Decimal("1") if target in {"JPY", "KRW"} else Decimal("0.01")
+    scale = Decimal(1).scaleb(-get_currency_precision(target))
     converted = (Decimal(str(amount)) * rate).quantize(scale)
     return {"original_amount": amount, "from_currency": source, "to_currency": target, "converted_amount": float(converted),
             "rate": float(rate), "last_updated": rates_data["last_updated"], "stale": False}
@@ -2034,11 +2070,41 @@ async def export_group_summary(group_id: str, request: Request, format: str = "j
     return {**legacy, "group_name": group["name"], "export_date": datetime.now(timezone.utc).isoformat(), "members": list(names.values()), "total_expenses": len(expenses), "total_settlements": len(settlements), "by_currency": breakdown, "expenses": rows}
 
 
+def validated_expense_date(value):
+    if not value: return datetime.now(timezone.utc).date().isoformat()
+    from datetime import date
+    try: return date.fromisoformat(value).isoformat()
+    except (ValueError,TypeError): raise HTTPException(400,"Date must be YYYY-MM-DD")
+
+def validate_receipt_items(items,amount,currency,splits,member_ids):
+    if not items: return []
+    if not isinstance(items,list) or len(items)>100: raise HTTPException(400,"Invalid receipt items")
+    totals={}
+    result=[]
+    for item in items:
+        if not isinstance(item,dict) or not isinstance(item.get("name"),str) or not item["name"].strip(): raise HTTPException(400,"Item name required")
+        parts=validated_splits(item.get("amount"),currency,"equal",[{"user_id":uid} for uid in item.get("participants",[])],member_ids)
+        for part in parts: totals[part["user_id"]]=totals.get(part["user_id"],0)+amount_units(part["amount"],currency,False)
+        result.append({"name":item["name"][:200],"amount":units_amount(amount_units(item["amount"],currency),currency),"participants":[p["user_id"] for p in parts]})
+    expected={p["user_id"]:amount_units(p["amount"],currency,False) for p in splits}
+    if {k:v for k,v in totals.items() if v}!={k:v for k,v in expected.items() if v} or sum(totals.values())!=amount_units(amount,currency):
+        raise HTTPException(400,"Item allocations must reconcile with expense splits")
+    return result
+
+import sys
+import google_oidc
+import account_group_routes
+google_oidc.install(sys.modules[__name__])
+account_group_routes.install(sys.modules[__name__])
 app.include_router(api_router)
 
 @app.on_event("startup")
 async def startup():
     await db.users.create_index("user_id", unique=True)
+    await db.users.create_index("google_sub",unique=True,sparse=True)
+    await db.google_flows.create_index("state",unique=True)
+    await db.google_flows.create_index("poll_hash",unique=True)
+    await db.google_flows.create_index("expires_at",expireAfterSeconds=0)
     await db.users.create_index("email")
     await db.users.create_index("email", name="unique_nonempty_email", unique=True, partialFilterExpression={"email": {"$type": "string", "$gt": ""}})
     await db.email_challenges.create_index("challenge_id", unique=True)
