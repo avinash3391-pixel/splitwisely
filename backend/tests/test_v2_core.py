@@ -107,3 +107,25 @@ def test_month_end_and_leap_year_recurrence():
 def test_friendship_key_order_independent():
     assert server.friendship_key("a", "b") == server.friendship_key("b", "a")
     assert server.friendship_key("a", "c") != server.friendship_key("a", "b")
+
+def test_itemized_signed_discount_reconciliation():
+    members=["a","b"]
+    lines=[{"name":"Food","amount":100,"participants":members},{"name":"Discount","amount":-10,"participants":members}]
+    splits=[{"user_id":"a","amount":45},{"user_id":"b","amount":45}]
+    assert server.validate_receipt_items(lines,90,"INR",splits,members)[1]["amount"]==-10
+    with pytest.raises(HTTPException):
+        server.validate_receipt_items(lines,90,"INR",[{"user_id":"a","amount":90}],members)
+    with pytest.raises(HTTPException):
+        server.validate_receipt_items([{"name":"Food","amount":90,"participants":[]}],90,"INR",splits,members)
+
+def test_expanded_currency_precision():
+    assert len(server.CURRENCIES)>100
+    assert server.amount_units(10,"VND")==10
+    assert server.amount_units(10.01,"ZAR")==1001
+    with pytest.raises(HTTPException):
+        server.amount_units(10.01,"VND")
+
+def test_added_api_routes():
+    paths=server.app.openapi()["paths"]
+    for path in ["/api/auth/google/start","/api/auth/google/finish","/api/account/delete","/api/account/preferences","/api/groups/{group_id}/settings","/api/settlements/{settlement_id}/void","/api/expenses/{expense_id}/receipt","/api/currency/historical-quote"]:
+        assert path in paths
