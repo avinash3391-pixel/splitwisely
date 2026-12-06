@@ -7,6 +7,7 @@ import { useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { useAuth } from '../src/context/AuthContext';
 import { api } from '../src/utils/api';
+import { postLoginRoute } from '../src/utils/invites';
 import { Colors, Spacing, BorderRadius } from '../src/utils/colors';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -23,15 +24,15 @@ export default function SignupScreen() {
       Alert.alert('Error', 'Please fill in all fields');
       return;
     }
-    if (password.length < 6) {
-      Alert.alert('Error', 'Password must be at least 6 characters');
+    if (password.length < 8) {
+      Alert.alert('Error', 'Password must be at least 8 characters');
       return;
     }
     setLoading(true);
     try {
       const data = await api.post('/api/auth/signup', { name, email, password });
       await login(data.token, { user_id: data.user_id, email: data.email, name: data.name });
-      router.replace('/(tabs)');
+      router.replace(await postLoginRoute() as any);
     } catch (e: any) {
       // Parse actual error message from backend
       let errorMessage = 'Signup failed. Please try again.';
