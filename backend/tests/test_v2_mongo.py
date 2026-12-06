@@ -15,6 +15,7 @@ async def test_multi_user_expense_invite_friend_and_recurring_workflows(monkeypa
     database_name = "splitwisely_ci_" + uuid.uuid4().hex
     monkeypatch.setattr(server, "db", connection[database_name])
     monkeypatch.setenv("RUN_RECURRING_WORKER", "false")
+    monkeypatch.setenv("RUN_NOTIFICATION_WORKER", "false")
     try:
         await server.startup()
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=server.app), base_url="http://test") as client:
@@ -50,6 +51,12 @@ async def test_multi_user_expense_invite_friend_and_recurring_workflows(monkeypa
             await req("POST",f"/expenses/{eid}/comments",bt,{"text":"Thanks"})
             debts=(await req("GET",f"/groups/{gid}/balances",at))["simplified_debts"]
             assert len(debts)==1 and debts[0]["from_user"]==bid and debts[0]["amount"]==30 and debts[0]["currency"]=="INR"
+            reminder=await req("POST","/send-reminder",at,{"group_id":gid})
+            assert reminder["reminders_sent"]==1
+            assert (await req("POST","/send-reminder",at,{"group_id":gid}))["reminders_sent"]==0
+            notice=next(n for n in await req("GET","/notifications",bt) if n["title"]=="Payment reminder")
+            await req("POST",f"/notifications/{notice['notification_id']}/read",ct,{},expected=404)
+            await req("POST",f"/notifications/{notice['notification_id']}/read",bt,{})
             await req("POST","/expenses",at,{**payload,"description":"Taxi","amount":20,"currency":"USD","payments":[]})
             debts=(await req("GET",f"/groups/{gid}/balances",bt))["simplified_debts"]
             assert {x["currency"]:x["amount"] for x in debts}=={"INR":30,"USD":10}
