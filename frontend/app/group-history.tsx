@@ -3,6 +3,7 @@ import { View, Text, TouchableOpacity, ScrollView, StyleSheet, ActivityIndicator
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams, useFocusEffect } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
+import { useAuth } from '../src/context/AuthContext';
 import { api } from '../src/utils/api';
 import { Colors } from '../src/utils/colors';
 import { Group, Expense, Settlement } from '../src/types';
@@ -10,6 +11,7 @@ import { Group, Expense, Settlement } from '../src/types';
 type Deleted = Expense & {deleted_at: string};
 export default function GroupHistory() {
   const router = useRouter();
+  const {user}=useAuth();
   const { groupId } = useLocalSearchParams<{groupId:string}>();
   const [group, setGroup] = useState<Group | null>(null);
   const [payments, setPayments] = useState<Settlement[]>([]);
@@ -34,6 +36,11 @@ export default function GroupHistory() {
     catch(e:any){Alert.alert('Restore failed',e.message);}
     finally{setBusy('');}
   }
+  async function voidPayment(id:string){
+    if(busy)return;setBusy(id);
+    try{await api.post('/api/settlements/'+id+'/void',{reason:'Incorrect recorded payment'});await load();}
+    catch(e:any){Alert.alert('Correction failed',e.message);}finally{setBusy('');}
+  }
   return <SafeAreaView style={styles.page}>
     <View style={styles.header}><TouchableOpacity accessibilityRole="button" accessibilityLabel="Back" onPress={()=>router.back()}><Feather name="arrow-left" size={24} color={Colors.textPrimary}/></TouchableOpacity><Text style={styles.title}>Transaction history</Text></View>
     <ScrollView contentContainerStyle={styles.body} refreshControl={<RefreshControl refreshing={loading} onRefresh={load}/>}>
@@ -41,7 +48,7 @@ export default function GroupHistory() {
       <Text style={styles.heading}>Recorded payments</Text>
       {!loading && !payments.length && <Text style={styles.muted}>No payments recorded.</Text>}
       {payments.map(p=><View key={p.settlement_id} style={styles.card}>
-        <Text style={styles.name}>{name(p.from_user)} → {name(p.to_user)}</Text><Text style={styles.amount}>{p.currency} {p.amount.toFixed(2)}</Text><Text style={styles.muted}>{new Date(p.created_at).toLocaleString()}</Text>
+        <Text style={styles.name}>{name(p.from_user)} → {name(p.to_user)}</Text><Text style={styles.amount}>{p.currency} {p.amount.toFixed(2)}</Text><Text style={styles.muted}>{new Date(p.created_at).toLocaleString()}</Text>{p.voided_at?<Text style={{color:Colors.danger}}>Voided · {p.void_reason}</Text>:user&&(p.from_user===user.user_id||p.to_user===user.user_id)?<TouchableOpacity disabled={!!busy} onPress={()=>Alert.alert('Void recorded payment?','This reverses the ledger entry, not the real payment.',[{text:'Cancel',style:'cancel'},{text:'Void',style:'destructive',onPress:()=>voidPayment(p.settlement_id)}])}><Text style={{color:Colors.danger,fontWeight:'600'}}>Void incorrect payment</Text></TouchableOpacity>:null}
       </View>)}
       <Text style={styles.heading}>Recently deleted expenses</Text>
       {!loading && !deleted.length && <Text style={styles.muted}>No deleted expenses.</Text>}
