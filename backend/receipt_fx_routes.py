@@ -2,7 +2,8 @@
 import base64
 import binascii
 import os
-from datetime import datetime,timezone,date
+import secrets
+from datetime import datetime,timezone,date,timedelta
 from decimal import Decimal
 import httpx
 from fastapi import HTTPException,Request,Response
@@ -38,7 +39,7 @@ def install(s):
 
     @router.post("/currency/historical-quote")
     async def historical_quote(request:Request):
-        await s.get_current_user(request)
+        user=await s.get_current_user(request)
         body=await request.json()
         source,target=body.get("from"),body.get("to")
         amount=s.units_amount(s.amount_units(body.get("amount"),source),source)
@@ -63,4 +64,6 @@ def install(s):
             rate=right/left
             converted=(Decimal(str(amount))*rate).quantize(Decimal(1).scaleb(-s.get_currency_precision(target)))
         except Exception: raise HTTPException(503,"No verified historical exchange rate for this date")
-        return {"from":source,"to":target,"date":day.isoformat(),"amount":amount,"converted_amount":float(converted),"rate":str(rate),"quote_only":True}
+        quote={"quote_id":secrets.token_urlsafe(24),"user_id":user["user_id"],"from":source,"to":target,"date":day.isoformat(),"amount":amount,"converted_amount":float(converted),"rate":str(rate),"quoted_at":datetime.now(timezone.utc)}
+        await s.db.fx_quotes.insert_one({**quote,"expires_at":datetime.now(timezone.utc)+timedelta(days=30)})
+        return {k:v for k,v in quote.items() if k!="user_id"}
