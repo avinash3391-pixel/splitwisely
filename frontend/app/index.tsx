@@ -165,7 +165,7 @@ export default function LoginScreen() {
       await login(data.token, { user_id: data.user_id, email: data.email, name: data.name });
       router.replace(await postLoginRoute() as any);
     } catch (e: any) {
-      Alert.alert('Error', 'Invalid email or password');
+      Alert.alert('Sign in failed', e.message || 'Invalid email or password');
     } finally {
       setLoading(false);
     }
@@ -294,6 +294,7 @@ export default function LoginScreen() {
               )}
             </TouchableOpacity>
 
+            <TouchableOpacity accessibilityRole="button" onPress={()=>router.push('/reset-password' as any)}><Text style={{color:Colors.primaryDark,fontWeight:'600',textAlign:'center'}}>Forgot password?</Text></TouchableOpacity>
             <View style={styles.divider}>
               <View style={styles.dividerLine} />
               <Text style={styles.dividerText}>or</Text>
