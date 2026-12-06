@@ -1,0 +1,26 @@
+name: Native E2E
+# Run manually from an EAS-linked project after provisioning the preview backend
+# and a disposable test account. Do not run against production.
+jobs:
+  build_android:
+    type: build
+    params:
+      platform: android
+      profile: e2e-android
+  build_ios:
+    type: build
+    params:
+      platform: ios
+      profile: e2e-ios
+  test_android:
+    type: maestro
+    needs: [build_android]
+    params:
+      build_id: ${{ needs.build_android.outputs.build_id }}
+      flow_path: .maestro/expense-flow.yaml
+  test_ios:
+    type: maestro
+    needs: [build_ios]
+    params:
+      build_id: ${{ needs.build_ios.outputs.build_id }}
+      flow_path: .maestro/expense-flow.yaml
