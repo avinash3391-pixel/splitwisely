@@ -108,7 +108,7 @@ export default function GroupDetailScreen() {
   };
 
   const deleteExpense = (expenseId: string) => {
-    Alert.alert('Delete Expense', 'Are you sure?', [
+    Alert.alert('Delete Expense', 'You can restore it from transaction history.', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete', style: 'destructive',
@@ -246,6 +246,9 @@ export default function GroupDetailScreen() {
           </TouchableOpacity>
         </View>
 
+        <TouchableOpacity accessibilityRole="button" onPress={()=>router.push({pathname:'/group-history' as any,params:{groupId:id}})} style={{padding:14,flexDirection:'row',alignItems:'center',gap:8,marginBottom:12,borderRadius:10,backgroundColor:Colors.surface}}>
+          <Feather name="clock" size={18} color={Colors.primaryDark}/><Text style={{color:Colors.textPrimary,fontWeight:'600',flex:1}}>Transaction history & restore</Text><Feather name="chevron-right" size={18} color={Colors.secondary}/>
+        </TouchableOpacity>
         {/* Tab Toggle */}
         <View style={styles.tabRow}>
           <TouchableOpacity
