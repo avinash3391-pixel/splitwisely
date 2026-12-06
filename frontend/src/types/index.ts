@@ -23,6 +23,7 @@ export interface Contact {
 }
 
 export interface Group {
+  kind?: 'friend' | 'group';
   group_id: string;
   name: string;
   members: GroupMember[];
