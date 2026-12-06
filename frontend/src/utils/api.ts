@@ -1,10 +1,10 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { getSessionToken } from './session';
 
 const BACKEND_URL = (process.env.EXPO_PUBLIC_BACKEND_URL || 'http://localhost:8000').replace(/\/+$/, '');
 
 class ApiClient {
   private async getToken(): Promise<string | null> {
-    return AsyncStorage.getItem('auth_token');
+    return getSessionToken();
   }
 
   async fetch(endpoint: string, options: RequestInit = {}): Promise<any> {
