@@ -4,6 +4,7 @@ import { Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import Constants from 'expo-constants';
 import { api } from '../utils/api';
+import { getSessionToken, setSessionToken, clearSessionToken } from '../utils/session';
 import { User } from '../types';
 
 interface AuthContextType {
@@ -50,7 +51,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const checkAuth = useCallback(async () => {
     try {
-      const token = await AsyncStorage.getItem('auth_token');
+      const token = await getSessionToken();
       if (token) {
         const userData = await api.get('/api/auth/me');
         setUser(userData);
@@ -58,7 +59,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         registerForPushNotifications(userData.user_id);
       }
     } catch {
-      await AsyncStorage.removeItem('auth_token');
+      await clearSessionToken().catch(()=>{});
       setUser(null);
     } finally {
       setLoading(false);
@@ -70,7 +71,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [checkAuth]);
 
   const login = async (token: string, userData: User) => {
-    await AsyncStorage.setItem('auth_token', token);
+    await setSessionToken(token);
     setUser(userData);
     // Register for push on login
     registerForPushNotifications(userData.user_id);
@@ -83,7 +84,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       await api.post('/api/auth/logout', {});
       await AsyncStorage.removeItem('expo_push_device_token');
     } catch {}
-    await AsyncStorage.removeItem('auth_token');
+    await clearSessionToken().catch(()=>{});
     setUser(null);
   };
 
