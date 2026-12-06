@@ -1,0 +1,56 @@
+appId: com.emergent.groupexpensev.jhaa45
+name: Sign in, create an expense and confirm its history
+---
+- launchApp:
+    clearState: true
+- tapOn:
+    id: login-email-input
+- inputText: ${TEST_EMAIL}
+- tapOn:
+    id: login-password-input
+- inputText: ${TEST_PASSWORD}
+- hideKeyboard
+- tapOn:
+    id: login-submit-button
+- extendedWaitUntil:
+    visible:
+      id: quick-add-expense-btn
+    timeout: 30000
+- tapOn:
+    id: quick-add-expense-btn
+- tapOn:
+    id: expense-amount-input
+- inputText: "100"
+- tapOn:
+    id: expense-description-input
+- inputText: ${EXPENSE_NAME}
+- hideKeyboard
+- tapOn:
+    id: submit-expense-btn
+- extendedWaitUntil:
+    visible:
+      id: quick-new-group-btn
+    timeout: 30000
+- tapOn:
+    id: quick-new-group-btn
+- tapOn: ${GROUP_NAME}
+- extendedWaitUntil:
+    visible: ${EXPENSE_NAME}
+    timeout: 30000
+- tapOn: ${EXPENSE_NAME}
+- assertVisible: "Expense Detail"
+- tapOn:
+    id: edit-expense-btn
+- extendedWaitUntil:
+    visible: "Edit Expense"
+    timeout: 30000
+- tapOn:
+    id: expense-description-input
+- eraseText
+- inputText: ${EDITED_NAME}
+- hideKeyboard
+- tapOn:
+    id: submit-expense-btn
+- extendedWaitUntil:
+    visible: ${EDITED_NAME}
+    timeout: 30000
