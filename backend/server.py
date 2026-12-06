@@ -50,16 +50,9 @@ JWT_SECRET = os.environ.get('JWT_SECRET', '')
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
 OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
 
-# Push Notification Configuration (Emergent Managed)
-EMERGENT_PUSH_KEY = os.environ.get('EMERGENT_PUSH_KEY', 'placeholder')
-PUSH_BASE_URL = "https://integrations.emergentagent.com"
-
-# Push notification httpx client
-push_client = httpx.AsyncClient(
-    base_url=PUSH_BASE_URL,
-    headers={"X-Push-Key": EMERGENT_PUSH_KEY},
-    timeout=10.0,
-)
+# Expo push gateway; in-app notifications work without a device token.
+EXPO_PUSH_ACCESS_TOKEN = os.getenv("EXPO_PUSH_ACCESS_TOKEN", "")
+push_client = httpx.AsyncClient(base_url="https://exp.host", timeout=10.0)
 
 # Twilio Configuration (optional - for production SMS)
 TWILIO_ACCOUNT_SID = os.environ.get('TWILIO_ACCOUNT_SID', '')
@@ -706,102 +699,114 @@ async def link_phone_to_account(data: LinkPhoneRequest, request: Request, respon
 # ─── PUSH NOTIFICATIONS ───────────────────────────────────
 class RegisterPushBody(BaseModel):
     user_id: str
-    platform: str  # "android" | "ios"
+    platform: str
     device_token: str
 
 @api_router.post("/register-push", status_code=201)
 async def register_push(body: RegisterPushBody, request: Request):
-    """Register device for push notifications"""
     user = await get_current_user(request)
     if body.user_id != user["user_id"]:
         raise HTTPException(403, "Cannot register another user's device")
-    try:
-        resp = await push_client.post("/api/v1/push/users/register", json=body.model_dump())
-        if resp.status_code == 401:
-            raise HTTPException(500, "EMERGENT_PUSH_KEY missing or invalid")
-        if resp.status_code >= 500:
-            raise HTTPException(502, "Push provider unavailable")
-        resp.raise_for_status()
-        return {"status": "registered"}
-    except httpx.HTTPError as e:
-        logger.error(f"Push registration error: {e}")
-        raise HTTPException(502, "Push provider unavailable")
+    if body.platform not in {"android", "ios"} or not re.fullmatch(r"(ExponentPushToken|ExpoPushToken)\[[A-Za-z0-9_-]{10,200}\]", body.device_token):
+        raise HTTPException(400, "A valid Expo push token is required")
+    await db.push_devices.update_one({"token": body.device_token}, {"$set": {"user_id": user["user_id"], "platform": body.platform, "updated_at": datetime.now(timezone.utc)}}, upsert=True)
+    return {"status": "registered"}
 
-async def send_push(
-    recipients: list,
-    data: dict,
-    idempotency_key: str = None,
-) -> None:
-    """Send push notification to users"""
-    if not recipients:
-        return
-    if len(recipients) > 100:
-        logger.warning("Chunking push recipients - max 100 per call")
-        for i in range(0, len(recipients), 100):
-            await send_push(recipients[i:i+100], data, f"{idempotency_key}_{i}" if idempotency_key else None)
-        return
-    if "title" not in data or "message" not in data:
-        raise ValueError("data must include title and message")
-    
-    payload = {"recipients": recipients, "data": data}
-    if idempotency_key:
-        payload["$idempotency_key"] = idempotency_key
-    
-    try:
-        resp = await push_client.post("/api/v1/push/trigger", json=payload)
-        if resp.status_code == 401:
-            logger.error("EMERGENT_PUSH_KEY missing or invalid")
-        elif resp.status_code >= 500:
-            logger.error("Push provider unavailable")
-        resp.raise_for_status()
-    except Exception as e:
-        logger.warning(f"Push notification failed (non-blocking): {e}")
+@api_router.post("/unregister-push")
+async def unregister_push(request: Request):
+    user = await get_current_user(request)
+    body = await request.json()
+    await db.push_devices.delete_one({"user_id": user["user_id"], "token": body.get("device_token")})
+    return {"status": "unregistered"}
+
+async def send_push(recipients: list, data: dict, idempotency_key: str = None) -> int:
+    """Persist an in-app notification and enqueue optional push delivery."""
+    created = 0
+    for uid in set(recipients):
+        nid = hashlib.sha256((idempotency_key + ":" + uid).encode()).hexdigest() if idempotency_key else uuid.uuid4().hex
+        now = datetime.now(timezone.utc)
+        record = {"notification_id": nid, "user_id": uid, "title": str(data["title"])[:120], "message": str(data["message"])[:1000],
+                  "action_url": data.get("action_url", "/notifications"), "created_at": now, "read_at": None,
+                  "push_status": "pending", "attempts": 0, "next_attempt": now}
+        try:
+            await db.notifications.insert_one(record)
+            created += 1
+        except DuplicateKeyError:
+            pass
+    return created
+
+async def notification_worker():
+    while True:
+        try:
+            for _ in range(20):
+                now = datetime.now(timezone.utc)
+                row = await db.notifications.find_one_and_update({"$or": [{"push_status": "pending", "next_attempt": {"$lte": now}}, {"push_status": "processing", "lease_until": {"$lte": now}}]},
+                    {"$set": {"push_status": "processing", "lease_until": now + timedelta(minutes=2)}, "$inc": {"attempts": 1}},
+                    return_document=ReturnDocument.AFTER)
+                if not row:
+                    break
+                query = {"_id": row["_id"], "attempts": row["attempts"]}
+                try:
+                    devices = await db.push_devices.find({"user_id": row["user_id"]}, {"_id": 0}).to_list(100)
+                    if not devices:
+                        status = "no_device"
+                    else:
+                        headers = {"Authorization": "Bearer " + EXPO_PUSH_ACCESS_TOKEN} if EXPO_PUSH_ACCESS_TOKEN else {}
+                        # Avoid private expense details on lock screens and shared devices.
+                        payload = [{"to": device["token"], "title": "Splitwisely", "body": "You have a new notification.", "sound": "default", "data": {"action_url": "/notifications"}} for device in devices]
+                        response = await push_client.post("/--/api/v2/push/send", json=payload, headers=headers)
+                        response.raise_for_status()
+                        tickets = response.json().get("data", [])
+                        if not isinstance(tickets, list) or len(tickets) != len(devices):
+                            raise RuntimeError("Unexpected Expo push response")
+                        accepted = 0
+                        for device, ticket in zip(devices, tickets):
+                            if ticket.get("status") == "ok":
+                                accepted += 1
+                            elif ticket.get("details", {}).get("error") == "DeviceNotRegistered":
+                                await db.push_devices.delete_one({"user_id": row["user_id"], "token": device["token"]})
+                        status = "gateway_accepted" if accepted else "gateway_rejected"
+                    await db.notifications.update_one(query, {"$set": {"push_status": status}, "$unset": {"lease_until": ""}})
+                except Exception:
+                    await db.notifications.update_one(query, {"$set": {"push_status": "failed" if row["attempts"] >= 5 else "pending", "next_attempt": now + timedelta(seconds=60 * row["attempts"])}, "$unset": {"lease_until": ""}})
+        except Exception:
+            logger.warning("Notification worker iteration failed", exc_info=True)
+        await asyncio.sleep(15)
+
+@api_router.get("/notifications")
+async def list_notifications(request: Request, offset: int = 0, limit: int = 100):
+    user = await get_current_user(request)
+    if offset < 0 or not 1 <= limit <= 100:
+        raise HTTPException(400, "Invalid pagination")
+    return await db.notifications.find({"user_id": user["user_id"]}, {"_id": 0, "lease_until": 0, "next_attempt": 0}).sort("created_at", -1).skip(offset).to_list(limit)
+
+@api_router.post("/notifications/read-all")
+async def read_all_notifications(request: Request):
+    user = await get_current_user(request)
+    await db.notifications.update_many({"user_id": user["user_id"], "read_at": None}, {"$set": {"read_at": datetime.now(timezone.utc)}})
+    return {"status": "ok"}
+
+@api_router.post("/notifications/{notification_id}/read")
+async def read_notification(notification_id: str, request: Request):
+    user = await get_current_user(request)
+    row = await db.notifications.update_one({"notification_id": notification_id, "user_id": user["user_id"]}, {"$set": {"read_at": datetime.now(timezone.utc)}})
+    if not row.matched_count:
+        raise HTTPException(404, "Notification not found")
+    return {"status": "ok"}
 
 @api_router.post("/send-reminder")
 async def send_payment_reminder(request: Request):
-    """Send payment reminder to group members who owe money"""
     user = await get_current_user(request)
     body = await request.json()
     group_id = body.get("group_id")
-    
-    if not group_id:
-        raise HTTPException(400, "group_id required")
-    await require_group(group_id, user)
-    
-    group = await db.groups.find_one({"group_id": group_id}, {"_id": 0})
-    if not group:
-        raise HTTPException(404, "Group not found")
-    
-    # Calculate balances
+    group = await require_group(group_id, user)
     currencies = (await compute_currency_balances([group_id]))[group_id]
-    simplified = [d for net in currencies.values() for d in simplify_debts(net)]
-
-    # Find people who owe the current user
-    recipients = []
-    member_map = {m["user_id"]: m["name"] for m in group["members"]}
-    
-    for debt in simplified:
-        if debt["to_user"] == user["user_id"]:
-            if debt["from_user"] not in recipients:
-                recipients.append(debt["from_user"])
-    
+    recipients = {d["from_user"] for net in currencies.values() for d in simplify_debts(net) if d["to_user"] == user["user_id"]}
     if not recipients:
         return {"message": "No pending payments to remind", "reminders_sent": 0}
-    
-    try:
-        await send_push(
-            recipients=recipients,
-            data={
-                "title": "Payment Reminder",
-                "message": f"{user['name']} sent you a reminder for pending payments in '{group['name']}'",
-                "action_url": f"/group/{group_id}",
-            },
-            idempotency_key=f"reminder_{group_id}_{user['user_id']}_{datetime.now(timezone.utc).strftime('%Y%m%d%H')}"
-        )
-    except Exception as e:
-        logger.warning(f"Reminder push failed: {e}")
-    
-    return {"message": "Reminders sent", "reminders_sent": len(recipients)}
+    count = await send_push(list(recipients), {"title": "Payment reminder", "message": f"{user['name']} reminded you about outstanding payments in '{group['name']}'", "action_url": f"/group/{group_id}"},
+        idempotency_key=f"reminder:{group_id}:{user['user_id']}:{datetime.now(timezone.utc).strftime('%Y%m%d%H')}")
+    return {"message": f"{count} in-app reminders created; push delivery depends on device registration." if count else "These members were already reminded this hour.", "reminders_sent": count}
 
 # ─── USER ROUTES ──────────────────────────────────────────
 @api_router.get("/users/search")
@@ -1182,13 +1187,22 @@ async def list_settlements(group_id: str, request: Request):
 
 # ─── ACTIVITY ROUTES ──────────────────────────────────────
 async def add_activity(activity_type: str, group_id: str, description: str, user_id: str, user_name: str):
+    activity_id = f"act_{uuid.uuid4().hex[:12]}"
     await db.activities.insert_one({
-        "activity_id": f"act_{uuid.uuid4().hex[:12]}",
+        "activity_id": activity_id,
         "type": activity_type, "group_id": group_id,
         "description": description,
         "created_by": user_id, "created_by_name": user_name,
         "created_at": datetime.now(timezone.utc)
     })
+    if activity_type in {"expense_added", "expense_edited", "expense_deleted", "expense_restored", "settlement", "member_added"}:
+        try:
+            group = await db.groups.find_one({"group_id": group_id}, {"members": 1})
+            if group:
+                await send_push([m["user_id"] for m in group["members"] if m["user_id"] != user_id],
+                    {"title": "Group activity", "message": description, "action_url": "/group/" + group_id}, activity_id)
+        except Exception:
+            logger.warning("Activity notification could not be queued", exc_info=True)
 
 @api_router.get("/activities")
 async def list_activities(request: Request, group_id: Optional[str] = None):
@@ -1466,6 +1480,7 @@ async def create_friend_request(request: Request):
         if current and current["status"] == "accepted":
             raise HTTPException(409, "Already friends")
         raise HTTPException(409, "A request already exists for this friend")
+    await send_push([other["user_id"]], {"title": "Friend request", "message": user["name"] + " sent you a friend request.", "action_url": "/friends"})
     return {"request_id": key, "status": "pending"}
 
 @api_router.post("/friends/requests/{request_id}/respond")
@@ -1497,6 +1512,7 @@ async def respond_friend_request(request_id: str, request: Request):
         await db.groups.update_one({"group_id": group_id}, {"$setOnInsert": {"group_id": group_id, "kind": "friend", "name": other["name"] + " & " + user["name"], "members": [member_summary(other), member_summary(user)], "created_by": other["user_id"], "created_at": now, "updated_at": now}}, upsert=True)
     except DuplicateKeyError:
         pass
+    await send_push([other["user_id"]], {"title": "Friend request accepted", "message": user["name"] + " accepted your friend request.", "action_url": "/group/" + group_id}, "friend-accepted:" + request_id)
     return {"status": "accepted", "group_id": group_id}
 
 @api_router.get("/friends")
@@ -2073,18 +2089,26 @@ async def startup():
     await db.group_invites.create_index("invite_code", unique=True)
     await db.expense_comments.create_index("expense_id")
     await db.phone_otps.create_index("phone_number")
+    await db.push_devices.create_index("token", unique=True)
+    await db.push_devices.create_index("user_id")
+    await db.notifications.create_index("notification_id", unique=True)
+    await db.notifications.create_index([("user_id", 1), ("created_at", -1)])
+    await db.notifications.create_index([("push_status", 1), ("next_attempt", 1)])
+    if os.getenv("RUN_NOTIFICATION_WORKER", "true").lower() == "true":
+        app.state.notification_task = asyncio.create_task(notification_worker())
     if os.getenv("RUN_RECURRING_WORKER", "true").lower() == "true":
         app.state.recurring_task = asyncio.create_task(recurring_worker())
     logger.info("Splitwisely API started. Indexes created.")
 
 @app.on_event("shutdown")
 async def shutdown_db_client():
-    task = getattr(app.state, 'recurring_task', None)
-    if task:
-        task.cancel()
-        try:
-            await task
-        except asyncio.CancelledError:
-            pass
+    for name in ("recurring_task", "notification_task"):
+        task = getattr(app.state, name, None)
+        if task:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
     await push_client.aclose()
     client.close()
