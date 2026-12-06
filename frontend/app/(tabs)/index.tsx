@@ -138,6 +138,7 @@ export default function DashboardScreen() {
           </View>
         </View>
 
+        <TouchableOpacity onPress={()=>router.push('/outbox' as any)} style={{padding:12,marginBottom:12,backgroundColor:Colors.surface,borderRadius:12}}><Text style={{color:Colors.primaryDark,fontWeight:'600'}}>Pending offline expenses & sync</Text></TouchableOpacity>
         {/* Quick Actions */}
         <View style={styles.quickActions}>
           <TouchableOpacity
