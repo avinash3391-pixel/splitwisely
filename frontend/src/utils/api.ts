@@ -2,6 +2,8 @@ import { getSessionToken } from './session';
 
 const BACKEND_URL = (process.env.EXPO_PUBLIC_BACKEND_URL || 'http://localhost:8000').replace(/\/+$/, '');
 
+export class ApiError extends Error { constructor(public status:number,message:string){super(message);this.name='ApiError';} }
+
 class ApiClient {
   private async getToken(): Promise<string | null> {
     return getSessionToken();
@@ -18,13 +20,16 @@ class ApiClient {
     }
 
     const url = `${BACKEND_URL}${endpoint}`;
-    const response = await fetch(url, { ...options, headers });
+    const controller=new AbortController();
+    const timer=setTimeout(()=>controller.abort(),20000);
+    let response:Response;
+    try{response=await fetch(url,{...options,headers,signal:controller.signal});}finally{clearTimeout(timer);}
 
     if (!response.ok) {
       const errorText = await response.text();
       let detail = errorText;
       try { const parsed = JSON.parse(errorText); detail = typeof parsed.detail === 'string' ? parsed.detail : 'Please check the entered values.'; } catch {}
-      throw new Error(detail || `Request failed: ${response.status}`);
+      throw new ApiError(response.status,detail || `Request failed: ${response.status}`);
     }
 
     return response.headers.get('content-type')?.includes('text/csv') ? response.text() : response.json();
