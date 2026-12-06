@@ -15,6 +15,7 @@ interface Friend {
   name: string;
   email: string;
   balance: number;
+  balances: {currency: string; balance: number}[];
   shared_groups: string[];
 }
 
@@ -43,8 +44,12 @@ export default function FriendsScreen() {
     }, [fetchFriends])
   );
 
-  const totalOwed = friends.filter(f => f.balance > 0).reduce((sum, f) => sum + f.balance, 0);
-  const totalOwe = friends.filter(f => f.balance < 0).reduce((sum, f) => sum + Math.abs(f.balance), 0);
+  const totals: Record<string, {owed:number; owe:number}> = {};
+  for (const friend of friends) for (const row of friend.balances || []) {
+    const total = totals[row.currency] ||= {owed:0, owe:0};
+    total.owed += Math.max(row.balance, 0);
+    total.owe += Math.max(-row.balance, 0);
+  }
 
   if (loading) {
     return (
@@ -71,22 +76,10 @@ export default function FriendsScreen() {
           <Text style={styles.title}>Friends</Text>
         </View>
 
-        {/* Summary */}
-        <View style={styles.summaryRow}>
-          <View style={[styles.summaryCard, { borderLeftColor: Colors.success }]}>
-            <Text style={styles.summaryLabel}>Owed to you</Text>
-            <Text style={[styles.summaryAmount, { color: Colors.success }]}>
-              +${totalOwed.toFixed(2)}
-            </Text>
-          </View>
-          <View style={[styles.summaryCard, { borderLeftColor: Colors.danger }]}>
-            <Text style={styles.summaryLabel}>You owe</Text>
-            <Text style={[styles.summaryAmount, { color: Colors.danger }]}>
-              -${totalOwe.toFixed(2)}
-            </Text>
-          </View>
-        </View>
-
+        {Object.entries(totals).map(([currency, total]) => <View key={currency} style={styles.summaryRow}>
+          <View style={[styles.summaryCard, {borderLeftColor: Colors.success}]}><Text style={styles.summaryLabel}>Owed to you · {currency}</Text><Text style={[styles.summaryAmount, {color: Colors.success}]}>{currency} {total.owed.toFixed(2)}</Text></View>
+          <View style={[styles.summaryCard, {borderLeftColor: Colors.danger}]}><Text style={styles.summaryLabel}>You owe · {currency}</Text><Text style={[styles.summaryAmount, {color: Colors.danger}]}>{currency} {total.owe.toFixed(2)}</Text></View>
+        </View>)}
         {/* Friends List */}
         {friends.length === 0 ? (
           <View style={styles.emptyState}>
@@ -115,23 +108,10 @@ export default function FriendsScreen() {
                 </View>
               </View>
               <View style={styles.friendBalanceContainer}>
-                {friend.balance === 0 ? (
-                  <Text style={[styles.friendBalance, { color: Colors.secondary }]}>Settled</Text>
-                ) : friend.balance > 0 ? (
-                  <>
-                    <Text style={styles.friendBalanceLabel}>owes you</Text>
-                    <Text style={[styles.friendBalance, { color: Colors.success }]}>
-                      +${friend.balance.toFixed(2)}
-                    </Text>
-                  </>
-                ) : (
-                  <>
-                    <Text style={styles.friendBalanceLabel}>you owe</Text>
-                    <Text style={[styles.friendBalance, { color: Colors.danger }]}>
-                      -${Math.abs(friend.balance).toFixed(2)}
-                    </Text>
-                  </>
-                )}
+                {(friend.balances || []).length === 0 ? <Text style={[styles.friendBalance, {color: Colors.secondary}]}>Settled</Text> : friend.balances.map(row => <View key={row.currency}>
+                  <Text style={styles.friendBalanceLabel}>{row.balance > 0 ? 'owes you' : 'you owe'}</Text>
+                  <Text style={[styles.friendBalance, {color: row.balance > 0 ? Colors.success : Colors.danger}]}>{row.currency} {Math.abs(row.balance).toFixed(2)}</Text>
+                </View>)}
               </View>
             </View>
           ))
