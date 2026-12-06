@@ -16,40 +16,23 @@ export default function SignupScreen() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
+  const [challenge, setChallenge] = useState('');
+  const [code, setCode] = useState('');
   const { login } = useAuth();
   const router = useRouter();
 
   const handleSignup = async () => {
-    if (!name || !email || !password) {
-      Alert.alert('Error', 'Please fill in all fields');
-      return;
-    }
-    if (password.length < 8) {
-      Alert.alert('Error', 'Password must be at least 8 characters');
-      return;
-    }
+    if (loading) return;
+    if (challenge && !/^\d{6}$/.test(code)) { Alert.alert('Enter the six-digit verification code'); return; }
+    if (!challenge && (!name.trim() || !email.trim() || password.length < 8)) { Alert.alert('Check your details', 'Enter your name, email and a password of at least 8 characters.'); return; }
     setLoading(true);
     try {
-      const data = await api.post('/api/auth/signup', { name, email, password });
-      await login(data.token, { user_id: data.user_id, email: data.email, name: data.name });
+      const data = challenge ? await api.post('/api/auth/signup/verify',{challenge_id:challenge,code}) : await api.post('/api/auth/signup',{name:name.trim(),email:email.trim(),password});
+      if (data.verification_required) {setChallenge(data.challenge_id);setCode('');return;}
+      await login(data.token,{user_id:data.user_id,email:data.email,name:data.name});
       router.replace(await postLoginRoute() as any);
-    } catch (e: any) {
-      // Parse actual error message from backend
-      let errorMessage = 'Signup failed. Please try again.';
-      try {
-        const errorText = e.message || '';
-        if (errorText.includes('already registered')) {
-          errorMessage = 'This email is already registered. Please sign in instead.';
-        } else if (errorText.includes('400') || errorText.includes('Email')) {
-          errorMessage = 'This email is already registered. Please sign in instead.';
-        } else if (errorText) {
-          errorMessage = errorText;
-        }
-      } catch {}
-      Alert.alert('Signup Failed', errorMessage);
-    } finally {
-      setLoading(false);
-    }
+    } catch(e:any) {Alert.alert('Signup failed',e.message || 'Please try again.');}
+    finally {setLoading(false);}
   };
 
   return (
@@ -68,11 +51,12 @@ export default function SignupScreen() {
           </TouchableOpacity>
 
           <View style={styles.header}>
-            <Text style={styles.title}>Create Account</Text>
-            <Text style={styles.subtitle}>Join Splitwisely to split expenses</Text>
+            <Text style={styles.title}>{challenge ? 'Verify email' : 'Create Account'}</Text>
+            <Text style={styles.subtitle}>{challenge ? 'Enter the code sent to ' + email : 'Join Splitwisely to split expenses'}</Text>
           </View>
 
           <View style={styles.form}>
+            {!challenge ? <>
             <View style={styles.inputContainer}>
               <Feather name="user" size={20} color={Colors.secondary} style={styles.inputIcon} />
               <TextInput
@@ -106,7 +90,7 @@ export default function SignupScreen() {
               <TextInput
                 testID="signup-password-input"
                 style={styles.input}
-                placeholder="Password (min 6 characters)"
+                placeholder="Password (min 8 characters)"
                 placeholderTextColor={Colors.secondary}
                 value={password}
                 onChangeText={setPassword}
@@ -114,6 +98,10 @@ export default function SignupScreen() {
               />
             </View>
 
+            </> : <>
+              <TextInput accessibilityLabel="Verification code" value={code} onChangeText={v=>setCode(v.replace(/\D/g,'').slice(0,6))} keyboardType="number-pad" maxLength={6} style={[styles.inputContainer,{fontSize:20,color:Colors.textPrimary}]} placeholder="Six-digit code"/>
+              <TouchableOpacity onPress={()=>{setChallenge('');setCode('');}}><Text style={{color:Colors.primaryDark,fontWeight:'600'}}>Change email or request another code</Text></TouchableOpacity>
+            </>}
             <TouchableOpacity
               testID="signup-submit-button"
               style={styles.primaryBtn}
@@ -124,7 +112,7 @@ export default function SignupScreen() {
               {loading ? (
                 <ActivityIndicator color={Colors.textInverse} />
               ) : (
-                <Text style={styles.primaryBtnText}>Create Account</Text>
+                <Text style={styles.primaryBtnText}>{challenge ? 'Verify & create account' : 'Create Account'}</Text>
               )}
             </TouchableOpacity>
           </View>
