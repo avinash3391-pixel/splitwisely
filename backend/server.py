@@ -194,8 +194,11 @@ async def require_group(group_id: str, user: dict, owner: bool = False) -> dict:
         raise HTTPException(403, "Only the group owner can perform this action")
     return group
 
-async def require_expense(expense_id: str, user: dict) -> dict:
-    expense = await db.expenses.find_one({"expense_id": expense_id}, {"_id": 0})
+async def require_expense(expense_id: str, user: dict, include_deleted: bool = False) -> dict:
+    query = {"expense_id": expense_id}
+    if not include_deleted:
+        query["deleted_at"] = {"$exists": False}
+    expense = await db.expenses.find_one(query, {"_id": 0})
     if not expense:
         raise HTTPException(404, "Expense not found")
     await require_group(expense["group_id"], user)
@@ -943,21 +946,50 @@ async def create_expense(data: ExpenseCreate, request: Request):
     return {k: v for k, v in expense.items() if k != "_id"}
 
 @api_router.get("/expenses")
-async def list_expenses(group_id: str, request: Request):
+async def list_expenses(group_id: str, request: Request, offset: int = 0, limit: int = 500):
     await require_group(group_id, await get_current_user(request))
-    expenses = await db.expenses.find(
-        {"group_id": group_id}, {"_id": 0}
-    ).sort("created_at", -1).to_list(500)
-    return expenses
+    if offset < 0 or not 1 <= limit <= 500:
+        raise HTTPException(400, "Invalid pagination")
+    return await db.expenses.find({"group_id": group_id, "deleted_at": {"$exists": False}}, {"_id": 0, "history": 0}).sort("created_at", -1).skip(offset).to_list(limit)
+
+def expense_revision_filter(expense):
+    return {"expense_id": expense["expense_id"], "revision": expense["revision"] if "revision" in expense else {"$exists": False}}
+
+def expense_audit(expense, user, action):
+    return {"action": action, "user_id": user["user_id"], "user_name": user["name"], "at": datetime.now(timezone.utc),
+            "before": {k: expense.get(k) for k in ("description", "amount", "currency", "category", "notes", "paid_by", "payments", "splits", "split_type")}}
+
+@api_router.get("/groups/{group_id}/deleted-expenses")
+async def list_deleted_expenses(group_id: str, request: Request):
+    await require_group(group_id, await get_current_user(request))
+    return await db.expenses.find({"group_id": group_id, "deleted_at": {"$exists": True}}, {"_id": 0, "history": 0}).sort("deleted_at", -1).to_list(500)
+
+@api_router.get("/expenses/{expense_id}/history")
+async def get_expense_history(expense_id: str, request: Request):
+    expense = await require_expense(expense_id, await get_current_user(request), include_deleted=True)
+    return list(reversed(expense.get("history", [])))
+
+@api_router.post("/expenses/{expense_id}/restore")
+async def restore_expense(expense_id: str, request: Request):
+    user = await get_current_user(request)
+    expense = await require_expense(expense_id, user, include_deleted=True)
+    if "deleted_at" not in expense:
+        return {"message": "Expense already active"}
+    result = await db.expenses.update_one({**expense_revision_filter(expense), "deleted_at": {"$exists": True}},
+        {"$unset": {"deleted_at": "", "deleted_by": ""}, "$inc": {"revision": 1}, "$push": {"history": expense_audit(expense, user, "restored")}})
+    if not result.modified_count:
+        raise HTTPException(409, "Expense changed; refresh and retry")
+    await add_activity("expense_restored", expense["group_id"], f"{user['name']} restored '{expense['description']}'", user["user_id"], user["name"])
+    return {"message": "Expense restored"}
 
 @api_router.delete("/expenses/{expense_id}")
 async def delete_expense(expense_id: str, request: Request):
     user = await get_current_user(request)
-    await require_expense(expense_id, user)
-    expense = await db.expenses.find_one({"expense_id": expense_id}, {"_id": 0})
-    if not expense:
-        raise HTTPException(status_code=404, detail="Expense not found")
-    await db.expenses.delete_one({"expense_id": expense_id})
+    expense = await require_expense(expense_id, user)
+    result = await db.expenses.update_one({**expense_revision_filter(expense), "deleted_at": {"$exists": False}},
+        {"$set": {"deleted_at": datetime.now(timezone.utc), "deleted_by": user["user_id"]}, "$inc": {"revision": 1}, "$push": {"history": expense_audit(expense, user, "deleted")}})
+    if not result.modified_count:
+        raise HTTPException(409, "Expense changed; refresh and retry")
 
     await add_activity(
         "expense_deleted", expense["group_id"],
@@ -1239,7 +1271,7 @@ async def get_spending_analytics(request: Request, days: int = 30, currency: Opt
     names = {g["group_id"]: g["name"] for g in groups}
     cutoff = datetime.now(timezone.utc) - timedelta(days=days)
     by_currency = {}
-    async for exp in db.expenses.find({"group_id": {"$in": list(names)}, "created_at": {"$gte": cutoff}}, {"_id": 0}):
+    async for exp in db.expenses.find({"group_id": {"$in": list(names)}, "created_at": {"$gte": cutoff}, "deleted_at": {"$exists": False}}, {"_id": 0}):
         share = sum(ledger_cents(part["amount"]) for part in exp.get("splits", []) if part["user_id"] == user["user_id"])
         if share <= 0:
             continue
@@ -1367,10 +1399,8 @@ async def get_friends(request: Request):
 # ─── EXPENSE DETAIL/EDIT ─────────────────────────────────
 @api_router.get("/expenses/{expense_id}")
 async def get_expense_detail(expense_id: str, request: Request):
-    await require_expense(expense_id, await get_current_user(request))
-    expense = await db.expenses.find_one({"expense_id": expense_id}, {"_id": 0})
-    if not expense:
-        raise HTTPException(status_code=404, detail="Expense not found")
+    expense = await require_expense(expense_id, await get_current_user(request))
+    expense.pop("history", None)
 
     group = await db.groups.find_one({"group_id": expense["group_id"]}, {"_id": 0})
     member_map = {m["user_id"]: m["name"] for m in group["members"]} if group else {}
@@ -1385,11 +1415,10 @@ async def get_expense_detail(expense_id: str, request: Request):
 @api_router.put("/expenses/{expense_id}")
 async def update_expense(expense_id: str, request: Request):
     user = await get_current_user(request)
-    await require_expense(expense_id, user)
+    expense = await require_expense(expense_id, user)
     body = await request.json()
-    expense = await db.expenses.find_one({"expense_id": expense_id}, {"_id": 0})
-    if not expense:
-        raise HTTPException(status_code=404, detail="Expense not found")
+    if "revision" in body and body["revision"] != expense.get("revision", 0):
+        raise HTTPException(409, "Expense changed; refresh and retry")
 
     update = {}
     for field in ["description", "amount", "currency", "category", "notes"]:
@@ -1420,7 +1449,10 @@ async def update_expense(expense_id: str, request: Request):
         update.update({"split_type": split_type, "paid_by": payments[0]["user_id"], "payments": payments, "splits": validated_splits(amount, currency, split_type, raw, member_ids)})
 
     if update:
-        await db.expenses.update_one({"expense_id": expense_id}, {"$set": update})
+        result = await db.expenses.update_one({**expense_revision_filter(expense), "deleted_at": {"$exists": False}},
+            {"$set": update, "$inc": {"revision": 1}, "$push": {"history": expense_audit(expense, user, "edited")}})
+        if not result.modified_count:
+            raise HTTPException(409, "Expense changed; refresh and retry")
 
     await add_activity(
         "expense_edited", expense["group_id"],
@@ -1428,7 +1460,7 @@ async def update_expense(expense_id: str, request: Request):
         user["user_id"], user["name"]
     )
 
-    updated = await db.expenses.find_one({"expense_id": expense_id}, {"_id": 0})
+    updated = await db.expenses.find_one({"expense_id": expense_id}, {"_id": 0, "history": 0})
     return updated
 
 # ─── REMINDERS ────────────────────────────────────────────
@@ -1625,7 +1657,7 @@ async def search_expenses(request: Request, q: str = "", category: str = "", min
     group_ids = [g["group_id"] for g in groups]
     group_map = {g["group_id"]: g["name"] for g in groups}
 
-    query: dict = {"group_id": {"$in": group_ids}}
+    query: dict = {"group_id": {"$in": group_ids}, "deleted_at": {"$exists": False}}
     if q:
         query["description"] = {"$regex": re.escape(q[:200]), "$options": "i"}
     if category:
@@ -1636,7 +1668,7 @@ async def search_expenses(request: Request, q: str = "", category: str = "", min
         query.setdefault("amount", {})
         query["amount"]["$lte"] = max_amount
 
-    expenses = await db.expenses.find(query, {"_id": 0}).sort("created_at", -1).to_list(200)
+    expenses = await db.expenses.find(query, {"_id": 0, "history": 0}).sort("created_at", -1).to_list(200)
     for exp in expenses:
         exp["group_name"] = group_map.get(exp["group_id"], "Unknown")
     return expenses
@@ -1836,7 +1868,7 @@ async def export_group_summary(group_id: str, request: Request, format: str = "j
     group = await require_group(group_id, user)
     currencies = (await compute_currency_balances([group_id]))[group_id]
     names = {m["user_id"]: m["name"] for m in group["members"]}
-    expenses = await db.expenses.find({"group_id": group_id}, {"_id": 0}).to_list(None)
+    expenses = await db.expenses.find({"group_id": group_id, "deleted_at": {"$exists": False}}, {"_id": 0, "history": 0}).to_list(None)
     settlements = await db.settlements.find({"group_id": group_id}, {"_id": 0}).to_list(None)
     rows = [{"date": str(e["created_at"]), "description": e["description"], "amount": e["amount"], "currency": e.get("currency", "USD"), "category": e.get("category", "Others"), "paid_by": names.get(e["paid_by"], "Unknown")} for e in expenses]
     if format == "csv":
@@ -1884,6 +1916,7 @@ async def startup():
     await db.groups.create_index("members.user_id")
     await db.expenses.create_index("expense_id", unique=True)
     await db.expenses.create_index("group_id")
+    await db.expenses.create_index([("group_id", 1), ("created_at", -1)])
     await db.settlements.create_index("settlement_id", unique=True)
     await db.settlements.create_index("group_id")
     await db.activities.create_index("group_id")
