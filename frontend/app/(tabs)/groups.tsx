@@ -1,6 +1,7 @@
+import {MotionTouchable as TouchableOpacity} from '../../src/components/Motion';
 import React, { useState, useCallback } from 'react';
 import {
-  View, Text, TouchableOpacity, StyleSheet, ScrollView,
+  View, Text,  StyleSheet, ScrollView,
   ActivityIndicator, RefreshControl, TextInput, Alert, Modal
 } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
