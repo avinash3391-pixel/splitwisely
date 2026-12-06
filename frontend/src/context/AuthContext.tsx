@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Platform } from 'react-native';
+import { Platform, AppState } from 'react-native';
+import { syncExpenses, clearOffline } from '../utils/offline';
 import * as Notifications from 'expo-notifications';
 import Constants from 'expo-constants';
 import { api } from '../utils/api';
@@ -69,6 +70,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     checkAuth();
   }, [checkAuth]);
+
+  useEffect(()=>{
+    if(!user||Platform.OS==='web')return;
+    let stopped=false;
+    const sync=()=>{if(!stopped&&AppState.currentState==='active')void syncExpenses(user.user_id).catch(()=>{});};
+    sync();
+    const subscription=AppState.addEventListener('change',sync);
+    const timer=setInterval(sync,30000);
+    return()=>{stopped=true;subscription.remove();clearInterval(timer);};
+  },[user?.user_id]);
 
   const login = async (token: string, userData: User) => {
     await setSessionToken(token);
