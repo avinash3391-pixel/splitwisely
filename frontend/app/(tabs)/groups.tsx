@@ -5,6 +5,8 @@ import {
 } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
+import {useAuth} from '../../src/context/AuthContext';
+import {cacheGroups,cachedGroups} from '../../src/utils/offline';
 import { api } from '../../src/utils/api';
 import { Colors, Spacing, BorderRadius, Shadows, getAvatarColor, getInitials } from '../../src/utils/colors';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -19,6 +21,7 @@ interface MemberToAdd {
 
 export default function GroupsScreen() {
   const router = useRouter();
+  const {user}=useAuth();
   const [groups, setGroups] = useState<Group[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -31,14 +34,15 @@ export default function GroupsScreen() {
   const fetchGroups = useCallback(async () => {
     try {
       const data = await api.get('/api/groups');
+      if(user)void cacheGroups(user.user_id,data.filter((g:Group)=>!g.archived)).catch(()=>{});
       setGroups(data.filter((group: Group) => group.kind !== 'friend'));
     } catch (e) {
-      console.error('Fetch groups error:', e);
+      if(user){const cached=await cachedGroups(user.user_id).catch(()=>[]);setGroups(cached.filter(g=>g.kind!=='friend'));}
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [user?.user_id]);
 
   useFocusEffect(
     useCallback(() => {
