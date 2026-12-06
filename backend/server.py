@@ -132,6 +132,7 @@ class ExpenseCreate(BaseModel):
     operation_id: Optional[str] = None
     expected_user_id: Optional[str] = None
     expense_date: Optional[str] = None
+    fx_quote_id: Optional[str] = None
     receipt_items: List[Dict] = Field(default_factory=list)
 
 class SettlementCreate(BaseModel):
@@ -1088,6 +1089,7 @@ async def create_expense(data: ExpenseCreate, request: Request):
     splits = validated_splits(data.amount, data.currency, data.split_type, data.splits, member_ids)
     receipt_items = validate_receipt_items(data.receipt_items,data.amount,data.currency,splits,member_ids)
     expense_date = validated_expense_date(data.expense_date)
+    fx = await expense_fx(data.fx_quote_id,user,data.amount,data.currency,expense_date) if data.fx_quote_id else None
 
     expense = {
         "expense_id": expense_id, "group_id": data.group_id,
@@ -1098,6 +1100,7 @@ async def create_expense(data: ExpenseCreate, request: Request):
         "created_by": user["user_id"],
         "created_at": datetime.now(timezone.utc)
     }
+    if fx: expense["fx_conversion"]=fx
     if fingerprint: expense["operation_fingerprint"]=fingerprint
     try:
         await db.expenses.insert_one(expense)
@@ -1127,7 +1130,7 @@ def expense_revision_filter(expense):
 
 def expense_audit(expense, user, action):
     return {"action": action, "user_id": user["user_id"], "user_name": user["name"], "at": datetime.now(timezone.utc),
-            "before": {k: expense.get(k) for k in ("description", "amount", "currency", "category", "notes", "paid_by", "payments", "splits", "split_type","expense_date","receipt_items")}}
+            "before": {k: expense.get(k) for k in ("description", "amount", "currency", "category", "notes", "paid_by", "payments", "splits", "split_type","expense_date","receipt_items","fx_conversion")}}
 
 @api_router.get("/groups/{group_id}/deleted-expenses")
 async def list_deleted_expenses(group_id: str, request: Request):
@@ -1632,6 +1635,10 @@ async def update_expense(expense_id: str, request: Request):
             raise HTTPException(400, "Provide updated exact splits")
         update.update({"split_type": split_type, "paid_by": payments[0]["user_id"], "payments": payments, "splits": validated_splits(amount, currency, split_type, raw, member_ids)})
 
+    if "fx_quote_id" in body and body["fx_quote_id"]:
+        update["fx_conversion"]=await expense_fx(body["fx_quote_id"],user,amount,currency,update.get("expense_date",expense.get("expense_date",validated_expense_date(None))))
+    elif expense.get("fx_conversion") and (amount!=expense["amount"] or currency!=expense["currency"] or update.get("expense_date",expense.get("expense_date"))!=expense.get("expense_date")):
+        raise HTTPException(400,"Converted expense amount, currency or date requires a new matching historical quote")
     if "receipt_items" in body or any(k in body for k in ("amount","currency","splits","split_type")):
         update["receipt_items"]=validate_receipt_items(body.get("receipt_items",expense.get("receipt_items",[])),amount,currency,update.get("splits",expense["splits"]),[m["user_id"] for m in group["members"]])
     if update:
@@ -2082,6 +2089,13 @@ async def export_group_summary(group_id: str, request: Request, format: str = "j
     return {**legacy, "group_name": group["name"], "export_date": datetime.now(timezone.utc).isoformat(), "members": list(names.values()), "total_expenses": len(expenses), "total_settlements": len(settlements), "by_currency": breakdown, "expenses": rows}
 
 
+async def expense_fx(quote_id,user,amount,currency,day):
+    if not isinstance(quote_id,str) or len(quote_id)>100: raise HTTPException(400,"Invalid FX quote")
+    quote=await db.fx_quotes.find_one({"quote_id":quote_id,"user_id":user["user_id"],"expires_at":{"$gt":datetime.now(timezone.utc)}},{"_id":0,"user_id":0,"expires_at":0})
+    if not quote or quote["to"]!=currency or quote["date"]!=day or amount_units(quote["converted_amount"],currency)!=amount_units(amount,currency):
+        raise HTTPException(400,"FX quote must match the expense amount, currency and date")
+    return quote
+
 def validated_expense_date(value):
     if not value: return datetime.now(timezone.utc).date().isoformat()
     from datetime import date
@@ -2140,6 +2154,8 @@ async def startup():
     await db.friendships.create_index([("recipient", 1), ("status", 1)])
     await db.friendships.create_index([("sender", 1), ("status", 1)])
     await db.groups.create_index("members.user_id")
+    await db.fx_quotes.create_index("quote_id",unique=True)
+    await db.fx_quotes.create_index("expires_at",expireAfterSeconds=0)
     await db.receipts.create_index("expense_id",unique=True)
     await db.expenses.create_index("expense_id", unique=True)
     await db.expenses.create_index("group_id")
