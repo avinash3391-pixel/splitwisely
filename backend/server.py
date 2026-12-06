@@ -32,7 +32,8 @@ if not db_name:
 db = client[db_name]
 
 JWT_SECRET = os.environ.get('JWT_SECRET', '')
-EMERGENT_LLM_KEY = os.environ.get('EMERGENT_LLM_KEY', '')
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
+OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
 
 # Push Notification Configuration (Emergent Managed)
 EMERGENT_PUSH_KEY = os.environ.get('EMERGENT_PUSH_KEY', 'placeholder')
@@ -229,6 +230,8 @@ def validated_splits(amount, currency, split_type, raw_splits, member_ids):
             raise HTTPException(400, "Invalid split values")
     else:
         raise HTTPException(400, "Invalid split type")
+    if not all(isinstance(x, dict) for x in entries):
+        raise HTTPException(400, "Invalid split participants")
     ids = [x.get("user_id") for x in entries]
     if not ids or any(not isinstance(uid, str) or uid not in member_ids for uid in ids) or len(set(ids)) != len(ids):
         raise HTTPException(400, "Split participants must be unique group members")
@@ -1011,105 +1014,54 @@ async def list_activities(request: Request, group_id: Optional[str] = None):
     return activities
 
 # ─── BALANCE & DEBT SIMPLIFICATION ───────────────────────
+def ledger_cents(value):
+    # Legacy database stores decimal major units as BSON doubles.
+    return int((Decimal(str(value)) * 100).quantize(Decimal("1")))
+
 async def compute_net_balances(group_id: str) -> Dict[str, float]:
-    """Returns user_id -> net_balance (positive = owed to them, negative = they owe)"""
-    expenses = await db.expenses.find({"group_id": group_id}, {"_id": 0}).to_list(1000)
-    settlements = await db.settlements.find({"group_id": group_id}, {"_id": 0}).to_list(1000)
-
-    net = {}
-    for exp in expenses:
-        paid_by = exp["paid_by"]
-        for split in exp["splits"]:
-            uid = split["user_id"]
-            amt = split["amount"]
-            if uid == paid_by:
-                continue
-            net[uid] = net.get(uid, 0) - amt
-            net[paid_by] = net.get(paid_by, 0) + amt
-
-    for stl in settlements:
-        net[stl["from_user"]] = net.get(stl["from_user"], 0) + stl["amount"]
-        net[stl["to_user"]] = net.get(stl["to_user"], 0) - stl["amount"]
-
-    return net
+    return (await compute_batch_net_balances([group_id])).get(group_id, {})
 
 async def compute_batch_net_balances(group_ids: List[str]) -> Dict[str, Dict[str, float]]:
-    """Batch compute net balances for multiple groups. Returns group_id -> {user_id -> balance}"""
+    nets = {gid: {} for gid in group_ids}
     if not group_ids:
-        return {}
-    
-    # Batch fetch all expenses and settlements for all groups
-    expenses = await db.expenses.find({"group_id": {"$in": group_ids}}, {"_id": 0}).to_list(10000)
-    settlements = await db.settlements.find({"group_id": {"$in": group_ids}}, {"_id": 0}).to_list(10000)
-    
-    # Group expenses by group_id
-    expenses_by_group = {}
-    for exp in expenses:
-        gid = exp["group_id"]
-        if gid not in expenses_by_group:
-            expenses_by_group[gid] = []
-        expenses_by_group[gid].append(exp)
-    
-    # Group settlements by group_id
-    settlements_by_group = {}
-    for stl in settlements:
-        gid = stl["group_id"]
-        if gid not in settlements_by_group:
-            settlements_by_group[gid] = []
-        settlements_by_group[gid].append(stl)
-    
-    # Compute balances for each group
-    result = {}
-    for gid in group_ids:
-        net = {}
-        for exp in expenses_by_group.get(gid, []):
-            paid_by = exp["paid_by"]
-            for split in exp["splits"]:
-                uid = split["user_id"]
-                amt = split["amount"]
-                if uid == paid_by:
-                    continue
-                net[uid] = net.get(uid, 0) - amt
-                net[paid_by] = net.get(paid_by, 0) + amt
-        
-        for stl in settlements_by_group.get(gid, []):
-            net[stl["from_user"]] = net.get(stl["from_user"], 0) + stl["amount"]
-            net[stl["to_user"]] = net.get(stl["to_user"], 0) - stl["amount"]
-        
-        result[gid] = net
-    
-    return result
+        return nets
+    def add(gid, uid, amount):
+        net = nets[gid]
+        net[uid] = net.get(uid, 0) + amount
+    async for exp in db.expenses.find({"group_id": {"$in": group_ids}}, {"_id": 0}):
+        for split in exp["splits"]:
+            if split["user_id"] != exp["paid_by"]:
+                units = ledger_cents(split["amount"])
+                add(exp["group_id"], split["user_id"], -units)
+                add(exp["group_id"], exp["paid_by"], units)
+    async for stl in db.settlements.find({"group_id": {"$in": group_ids}}, {"_id": 0}):
+        units = ledger_cents(stl["amount"])
+        add(stl["group_id"], stl["from_user"], units)
+        add(stl["group_id"], stl["to_user"], -units)
+    return {gid: {uid: units / 100 for uid, units in net.items()} for gid, net in nets.items()}
 
 def simplify_debts(net_balances: Dict[str, float]) -> List[Dict]:
-    """Minimize transactions to settle all debts."""
-    debtors = []
-    creditors = []
+    debtors, creditors = [], []
     for uid, balance in net_balances.items():
-        if balance <= -0.01:
-            debtors.append([-balance, uid])
-        elif balance >= 0.01:
-            creditors.append([balance, uid])
-
+        amount = ledger_cents(balance)
+        if amount < 0:
+            debtors.append([-amount, uid])
+        elif amount > 0:
+            creditors.append([amount, uid])
     debtors.sort(reverse=True)
     creditors.sort(reverse=True)
-
     transactions = []
-    i, j = 0, 0
+    i = j = 0
     while i < len(debtors) and j < len(creditors):
         amount = min(debtors[i][0], creditors[j][0])
-        if amount >= 0.01:
-            transactions.append({
-                "from_user": debtors[i][1],
-                "to_user": creditors[j][1],
-                "amount": round(amount, 2)
-            })
+        if amount:
+            transactions.append({"from_user": debtors[i][1], "to_user": creditors[j][1], "amount": amount / 100})
         debtors[i][0] -= amount
         creditors[j][0] -= amount
-        if debtors[i][0] < 0.01:
+        if debtors[i][0] == 0:
             i += 1
-        if creditors[j][0] < 0.01:
+        if creditors[j][0] == 0:
             j += 1
-
     return transactions
 
 @api_router.get("/groups/{group_id}/balances")
@@ -1211,64 +1163,89 @@ async def get_group_response(group_id: str):
 async def ai_categorize(request: Request):
     await get_current_user(request)
     body = await request.json()
-    description = body.get("description", "")
+    description = str(body.get("description", ""))[:500]
+    rules = {
+        "Groceries": ("grocery", "groceries", "supermarket", "vegetables"),
+        "Food & Drink": ("restaurant", "dinner", "lunch", "pizza", "coffee", "breakfast", "food"),
+        "Transportation": ("uber", "ola", "taxi", "petrol", "fuel", "parking"),
+        "Utilities": ("electricity", "water bill", "internet", "gas bill"),
+        "Rent": ("rent",), "Travel": ("hotel", "flight", "airfare"),
+        "Healthcare": ("doctor", "hospital", "medicine", "pharmacy"),
+        "Entertainment": ("movie", "cinema", "netflix"), "Shopping": ("clothing", "shopping"),
+        "Education": ("school", "tuition", "course"),
+    }
+    if OPENAI_API_KEY:
+        try:
+            answer = await openai_completion([
+                {"role": "system", "content": "Return only a category from: " + ", ".join(CATEGORIES)},
+                {"role": "user", "content": description}
+            ])
+            category = answer.strip()
+            if category in CATEGORIES:
+                return {"category": category, "source": "ai"}
+        except Exception:
+            logger.warning("AI categorization unavailable; using local rules")
+    text = description.lower()
+    return {"category": next((k for k, terms in rules.items() if any(term in text for term in terms)), "Others"), "source": "rules"}
 
-    if not EMERGENT_LLM_KEY:
-        return {"category": "Others"}
-
-    try:
-        from emergentintegrations.llm.chat import LlmChat, UserMessage
-        chat = LlmChat(
-            api_key=EMERGENT_LLM_KEY,
-            session_id=f"cat-{uuid.uuid4().hex[:8]}",
-            system_message=f"You are an expense categorizer. Given a description, return ONLY the category name from: {', '.join(CATEGORIES)}. Nothing else."
+async def openai_completion(messages, json_mode=False):
+    payload = {"model": OPENAI_MODEL, "messages": messages, "max_tokens": 1500 if json_mode else 30}
+    if json_mode:
+        payload["response_format"] = {"type": "json_object"}
+    async with httpx.AsyncClient(timeout=45) as ai_client:
+        response = await ai_client.post(
+            "https://api.openai.com/v1/chat/completions",
+            headers={"Authorization": "Bearer " + OPENAI_API_KEY},
+            json=payload,
         )
-        chat.with_model("openai", "gpt-4o")
-        resp = await chat.send_message(UserMessage(text=f"Categorize: {description}"))
-        category = resp.strip()
-        if category not in CATEGORIES:
-            category = "Others"
-        return {"category": category}
-    except Exception as e:
-        logger.error(f"AI categorize error: {e}")
-        return {"category": "Others"}
+        response.raise_for_status()
+    return response.json()["choices"][0]["message"]["content"]
 
 @api_router.post("/ai/scan-receipt")
 async def ai_scan_receipt(request: Request):
     await get_current_user(request)
+    if not OPENAI_API_KEY:
+        raise HTTPException(503, "Receipt scanning is not configured")
     body = await request.json()
-    image_base64 = body.get("image_base64", "")
-
-    if not EMERGENT_LLM_KEY or not image_base64:
-        return {"error": "Missing API key or image"}
-
+    image = body.get("image_base64", "")
+    if not isinstance(image, str) or not image or len(image) > 12_000_000:
+        raise HTTPException(400, "Provide a receipt image smaller than 9 MB")
+    import base64
+    import binascii
     try:
-        from emergentintegrations.llm.chat import LlmChat, UserMessage, ImageContent
-        chat = LlmChat(
-            api_key=EMERGENT_LLM_KEY,
-            session_id=f"receipt-{uuid.uuid4().hex[:8]}",
-            system_message="You parse receipts. Return ONLY valid JSON: {\"store\": \"...\", \"date\": \"...\", \"total\": 0.00, \"currency\": \"USD\", \"items\": [{\"name\": \"...\", \"price\": 0.00}], \"suggested_category\": \"...\"}"
-        )
-        chat.with_model("openai", "gpt-4o")
-        image = ImageContent(image_base64=image_base64)
-        resp = await chat.send_message(UserMessage(
-            text="Parse this receipt image. Return ONLY the JSON with store, date, total, currency, items, and suggested_category.",
-            file_contents=[image]
-        ))
+        raw = base64.b64decode(image, validate=True)
+        if raw.startswith(b"\xff\xd8\xff"):
+            mime = "image/jpeg"
+        elif raw.startswith(b"\x89PNG\r\n\x1a\n"):
+            mime = "image/png"
+        elif raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+            mime = "image/webp"
+        else:
+            raise ValueError("Unsupported image")
+    except (binascii.Error, ValueError):
+        raise HTTPException(400, "Unsupported or invalid receipt image")
+    try:
+        answer = await openai_completion([
+            {"role": "system", "content": "Extract receipt facts only. Return JSON with store, date, total, currency, items (name and price), suggested_category. Use null when unreadable; never invent values."},
+            {"role": "user", "content": [
+                {"type": "text", "text": "Extract the receipt details for user review."},
+                {"type": "image_url", "image_url": {"url": "data:" + mime + ";base64," + image}}
+            ]}
+        ], json_mode=True)
+        result = json.loads(answer)
+        if not isinstance(result, dict):
+            raise ValueError("Invalid receipt")
+        amount_units(result.get("total"), result.get("currency"))
+        if not isinstance(result.get("items"), list):
+            raise ValueError("Invalid receipt items")
+        if result.get("suggested_category") not in CATEGORIES:
+            result["suggested_category"] = "Others"
+        result["requires_review"] = True
+        return result
+    except Exception:
+        logger.warning("Receipt extraction failed")
+        raise HTTPException(422, "Could not reliably read receipt; enter the expense manually")
 
-        json_str = resp.strip()
-        if json_str.startswith("```"):
-            json_str = json_str.split("```")[1]
-            if json_str.startswith("json"):
-                json_str = json_str[4:]
-        data = json.loads(json_str.strip())
-        return data
-    except Exception as e:
-        logger.error(f"AI receipt scan error: {e}")
-        return {"error": str(e), "total": 0, "items": [], "suggested_category": "Others"}
-
-# ─── UTILITY ROUTES ───────────────────────────────────────
-# ─── ANALYTICS ROUTES ─────────────────────────────────────
 @api_router.get("/analytics/spending")
 async def get_spending_analytics(request: Request, days: int = 30):
     user = await get_current_user(request)
