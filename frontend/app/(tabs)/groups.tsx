@@ -31,7 +31,7 @@ export default function GroupsScreen() {
   const fetchGroups = useCallback(async () => {
     try {
       const data = await api.get('/api/groups');
-      setGroups(data);
+      setGroups(data.filter((group: Group) => group.kind !== 'friend'));
     } catch (e) {
       console.error('Fetch groups error:', e);
     } finally {
