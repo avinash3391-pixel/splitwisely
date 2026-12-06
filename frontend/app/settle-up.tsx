@@ -8,6 +8,7 @@ import { useRouter, useLocalSearchParams } from 'expo-router';
 import * as Linking from 'expo-linking';
 import { Feather } from '@expo/vector-icons';
 import { useAuth } from '../src/context/AuthContext';
+import CurrencyPicker from '../src/components/CurrencyPicker';
 import { api } from '../src/utils/api';
 import { Colors, Spacing, BorderRadius } from '../src/utils/colors';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -181,19 +182,7 @@ export default function SettleUpScreen() {
           {/* Currency */}
           <View style={styles.field}>
             <Text style={styles.fieldLabel}>CURRENCY</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-              {['USD', 'EUR', 'GBP', 'INR', 'JPY'].map((c) => (
-                <TouchableOpacity
-                  key={c}
-                  testID={`settle-currency-${c}`}
-                  style={[styles.chip, currency === c && styles.chipActive]}
-                  onPress={() => setCurrency(c)}
-                  activeOpacity={0.7}
-                >
-                  <Text style={[styles.chipText, currency === c && styles.chipTextActive]}>{c}</Text>
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
+            <CurrencyPicker value={currency} onChange={setCurrency} testPrefix="settle-currency"/>
           </View>
 
           {/* Visual */}
