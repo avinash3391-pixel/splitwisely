@@ -21,6 +21,8 @@ const CATEGORY_COLORS: Record<string, string> = {
 };
 
 interface SpendingData {
+  currency: string;
+  available_currencies: string[];
   total_spent: number;
   by_category: { category: string; amount: number }[];
   by_month: { month: string; amount: number }[];
@@ -34,11 +36,12 @@ export default function AnalyticsScreen() {
   const [data, setData] = useState<SpendingData | null>(null);
   const [loading, setLoading] = useState(true);
   const [days, setDays] = useState(30);
+  const [currency, setCurrency] = useState('');
   const [refreshing, setRefreshing] = useState(false);
 
   const fetchData = useCallback(async () => {
     try {
-      const result = await api.get(`/api/analytics/spending?days=${days}`);
+      const result = await api.get(`/api/analytics/spending?days=${days}${currency ? '&currency=' + encodeURIComponent(currency) : ''}`);
       setData(result);
     } catch (e) {
       console.error('Analytics fetch error:', e);
@@ -46,7 +49,7 @@ export default function AnalyticsScreen() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [days]);
+  }, [days, currency]);
 
   useFocusEffect(
     useCallback(() => {
@@ -106,10 +109,13 @@ export default function AnalyticsScreen() {
           ))}
         </View>
 
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{marginBottom: 12}}>
+          {(data?.available_currencies || []).map(c => <TouchableOpacity key={c} onPress={() => setCurrency(c)} style={[styles.periodChip, data?.currency === c && styles.periodChipActive]}><Text style={[styles.periodText, data?.currency === c && styles.periodTextActive]}>{c}</Text></TouchableOpacity>)}
+        </ScrollView>
         {/* Summary Card */}
         <View style={styles.summaryCard}>
           <Text style={styles.summaryLabel}>TOTAL YOUR SHARE</Text>
-          <Text style={styles.summaryAmount}>${data?.total_spent?.toFixed(2) || '0.00'}</Text>
+          <Text style={styles.summaryAmount}>{data?.currency || ''} {data?.total_spent?.toFixed(2) || '0.00'}</Text>
           <View style={styles.summaryRow}>
             <View style={styles.summaryItem}>
               <Feather name="file-text" size={16} color={Colors.secondary} />
@@ -143,7 +149,7 @@ export default function AnalyticsScreen() {
                     ]}
                   />
                 </View>
-                <Text style={styles.categoryAmount}>${cat.amount.toFixed(2)}</Text>
+                <Text style={styles.categoryAmount}>{data?.currency} {cat.amount.toFixed(2)}</Text>
               </View>
             ))}
           </View>
@@ -159,7 +165,7 @@ export default function AnalyticsScreen() {
                 const height = Math.max(8, (month.amount / maxMonth) * 120);
                 return (
                   <View key={month.month} style={styles.monthBarContainer}>
-                    <Text style={styles.monthAmount}>${month.amount.toFixed(0)}</Text>
+                    <Text style={styles.monthAmount}>{data?.currency} {month.amount.toFixed(0)}</Text>
                     <View style={[styles.monthBar, { height }]} />
                     <Text style={styles.monthLabel}>{formatMonth(month.month)}</Text>
                   </View>
@@ -179,7 +185,7 @@ export default function AnalyticsScreen() {
                   <Text style={styles.groupIconText}>{group.group.charAt(0).toUpperCase()}</Text>
                 </View>
                 <Text style={styles.groupName}>{group.group}</Text>
-                <Text style={styles.groupAmount}>${group.amount.toFixed(2)}</Text>
+                <Text style={styles.groupAmount}>{data?.currency} {group.amount.toFixed(2)}</Text>
               </View>
             ))}
           </View>
