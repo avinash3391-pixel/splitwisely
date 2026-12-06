@@ -15,6 +15,12 @@ import bcrypt
 import asyncio
 import calendar
 import hashlib
+import secrets
+import smtplib
+import ssl
+from email.message import EmailMessage
+from email_validator import validate_email, EmailNotValidError
+from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 import re
 from decimal import Decimal, InvalidOperation, ROUND_FLOOR
@@ -35,6 +41,11 @@ if not db_name:
     
 db = client[db_name]
 
+APP_ENV = os.getenv("APP_ENV", "development").lower()
+PRODUCTION = APP_ENV == "production"
+SMTP_HOST = os.getenv("SMTP_HOST", "")
+SMTP_FROM = os.getenv("SMTP_FROM", "")
+SMTP_ENABLED = bool(SMTP_HOST and SMTP_FROM)
 JWT_SECRET = os.environ.get('JWT_SECRET', '')
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
 OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
@@ -288,52 +299,181 @@ async def create_session(user_id: str, response: Response) -> str:
         "expires_at": datetime.now(timezone.utc) + timedelta(days=7),
         "created_at": datetime.now(timezone.utc)
     })
-    response.set_cookie("session_token", session_token, path="/", secure=True, samesite="none", httponly=True, max_age=7*24*3600)
+    response.set_cookie("session_token", session_token, path="/", secure=PRODUCTION, samesite="lax", httponly=True, max_age=7*24*3600)
     return session_token
 
 # ─── AUTH ROUTES ──────────────────────────────────────────
-@api_router.post("/auth/signup")
-async def signup(data: UserCreate, response: Response):
-    existing = await db.users.find_one({"email": data.email.lower()}, {"_id": 0})
-    if existing and existing.get("password_hash"):
-        raise HTTPException(status_code=400, detail="Email already registered")
+def normalized_email(value):
+    try:
+        return validate_email(str(value).strip(), check_deliverability=False, test_environment=not PRODUCTION).normalized.lower()
+    except EmailNotValidError:
+        raise HTTPException(400, "Invalid email address")
 
-    password_hash = bcrypt.hashpw(data.password.encode(), bcrypt.gensalt()).decode()
-    user_id = f"user_{uuid.uuid4().hex[:12]}"
+def password_bytes(value):
+    if not isinstance(value, str) or len(value) < 8 or len(value.encode("utf-8")) > 72:
+        raise HTTPException(400, "Password must have at least 8 characters and at most 72 UTF-8 bytes")
+    return value.encode("utf-8")
 
-    if existing:
-        user_id = existing["user_id"]
-        await db.users.update_one(
-            {"email": data.email.lower()},
-            {"$set": {"name": data.name, "password_hash": password_hash}}
-        )
+def send_email_message(address, subject, body):
+    if not SMTP_ENABLED:
+        raise RuntimeError("Email service not configured")
+    message = EmailMessage()
+    message["From"] = SMTP_FROM
+    message["To"] = address
+    message["Subject"] = subject
+    message.set_content(body)
+    context = ssl.create_default_context()
+    port = int(os.getenv("SMTP_PORT", "587"))
+    username = os.getenv("SMTP_USERNAME", "")
+    password = os.getenv("SMTP_PASSWORD", "")
+    if os.getenv("SMTP_SSL", "false").lower() == "true":
+        connection = smtplib.SMTP_SSL(SMTP_HOST, port, timeout=15, context=context)
     else:
-        await db.users.insert_one({
-            "user_id": user_id,
-            "email": data.email.lower(),
-            "name": data.name,
-            "password_hash": password_hash,
-            "picture": "",
-            "default_currency": "USD",
-            "created_at": datetime.now(timezone.utc)
-        })
+        connection = smtplib.SMTP(SMTP_HOST, port, timeout=15)
+    with connection as smtp:
+        if os.getenv("SMTP_SSL", "false").lower() != "true":
+            # Always use encrypted SMTP outside explicit local development.
+            if PRODUCTION or os.getenv("SMTP_STARTTLS", "true").lower() == "true":
+                smtp.starttls(context=context)
+        if username:
+            smtp.login(username, password)
+        smtp.send_message(message)
 
+async def throttle_auth(key, limit, window_seconds):
+    now = datetime.now(timezone.utc)
+    bucket = int(now.timestamp()) // window_seconds
+    identifier = hashlib.sha256(f"{key}:{window_seconds}:{bucket}".encode()).hexdigest()
+    try:
+        row = await db.auth_rate_limits.find_one_and_update(
+            {"_id": identifier}, {"$inc": {"count": 1}, "$setOnInsert": {"expires_at": now + timedelta(seconds=window_seconds * 2)}},
+            upsert=True, return_document=ReturnDocument.AFTER)
+    except DuplicateKeyError:
+        row = await db.auth_rate_limits.find_one_and_update({"_id": identifier}, {"$inc": {"count": 1}}, return_document=ReturnDocument.AFTER)
+    if row["count"] > limit:
+        raise HTTPException(429, "Too many attempts. Please try again later.")
+
+async def issue_email_challenge(email, purpose, payload):
+    if not SMTP_ENABLED:
+        raise HTTPException(503, "Email verification is not configured")
+    await throttle_auth(f"email:{purpose}:{email}", 3, 900)
+    code = f"{secrets.randbelow(1000000):06d}"
+    challenge_id = secrets.token_urlsafe(24)
+    code_hash = await asyncio.to_thread(bcrypt.hashpw, code.encode(), bcrypt.gensalt())
+    await db.email_challenges.insert_one({"challenge_id": challenge_id, "email": email, "purpose": purpose, "payload": payload, "code_hash": code_hash.decode(),
+        "attempts": 0, "used": False, "expires_at": datetime.now(timezone.utc) + timedelta(minutes=15)})
+    try:
+        await asyncio.to_thread(send_email_message, email, "Splitwisely verification code", f"Your Splitwisely code is {code}. It expires in 15 minutes. Never share this code with anyone. If you did not request it, ignore this message.")
+    except Exception:
+        await db.email_challenges.delete_one({"challenge_id": challenge_id})
+        logger.warning("Email delivery failed", exc_info=True)
+        raise HTTPException(503, "Email could not be delivered. Please try later.")
+    return challenge_id
+
+async def consume_email_challenge(challenge_id, code, purpose):
+    if not isinstance(challenge_id, str) or len(challenge_id) > 100 or not isinstance(code, str) or not re.fullmatch(r"[0-9]{6}", code):
+        raise HTTPException(400, "Invalid verification code")
+    now = datetime.now(timezone.utc)
+    row = await db.email_challenges.find_one_and_update(
+        {"challenge_id": challenge_id, "purpose": purpose, "used": False, "expires_at": {"$gt": now}, "attempts": {"$lt": 5}},
+        {"$inc": {"attempts": 1}}, return_document=ReturnDocument.AFTER)
+    if not row or not await asyncio.to_thread(bcrypt.checkpw, code.encode(), row["code_hash"].encode()):
+        raise HTTPException(400, "Invalid or expired verification code")
+    consumed = await db.email_challenges.update_one({"_id": row["_id"], "used": False, "expires_at": {"$gt": datetime.now(timezone.utc)}}, {"$set": {"used": True}})
+    if not consumed.modified_count:
+        raise HTTPException(400, "Verification code already used")
+    return row
+
+async def create_verified_account(email, name, password_hash, response, verified=False):
+    existing = await db.users.find_one({"email": email}, {"_id": 0})
+    if existing:
+        # A placeholder may contain financial history; never claim it without email proof.
+        if not verified or not existing.get("is_placeholder") or existing.get("password_hash"):
+            raise HTTPException(409, "Email already registered. Sign in or reset your password.")
+        user_id = existing["user_id"]
+        result = await db.users.update_one({"user_id": user_id, "is_placeholder": True, "$or": [{"password_hash": ""}, {"password_hash": {"$exists": False}}]},
+            {"$set": {"name": name, "password_hash": password_hash, "is_placeholder": False, "email_verified": True}})
+        if not result.modified_count:
+            raise HTTPException(409, "Account already registered")
+    else:
+        user_id = f"user_{uuid.uuid4().hex[:12]}"
+        try:
+            await db.users.insert_one({"user_id": user_id, "email": email, "name": name, "password_hash": password_hash, "email_verified": verified,
+                "picture": "", "default_currency": "USD", "created_at": datetime.now(timezone.utc)})
+        except DuplicateKeyError:
+            raise HTTPException(409, "Email already registered")
     token = await create_session(user_id, response)
-    return {"user_id": user_id, "email": data.email.lower(), "name": data.name, "token": token}
+    return {"user_id": user_id, "email": email, "name": name, "token": token}
+
+@api_router.post("/auth/signup")
+async def signup(data: UserCreate, response: Response, request: Request):
+    email = normalized_email(data.email)
+    name = data.name.strip()
+    if not 1 <= len(name) <= 100:
+        raise HTTPException(400, "Enter a valid name")
+    password = password_bytes(data.password)
+    await throttle_auth("signup-ip:" + (request.client.host if request.client else "unknown"), 20, 900)
+    existing = await db.users.find_one({"email": email}, {"_id": 0})
+    if existing and (not existing.get("is_placeholder") or existing.get("password_hash")):
+        raise HTTPException(409, "Email already registered. Sign in or reset your password.")
+    password_hash = (await asyncio.to_thread(bcrypt.hashpw, password, bcrypt.gensalt())).decode()
+    if SMTP_ENABLED or PRODUCTION or existing:
+        challenge = await issue_email_challenge(email, "signup", {"name": name, "password_hash": password_hash})
+        return {"verification_required": True, "challenge_id": challenge, "email": email}
+    return await create_verified_account(email, name, password_hash, response)
+
+@api_router.post("/auth/signup/verify")
+async def verify_signup(request: Request, response: Response):
+    body = await request.json()
+    row = await consume_email_challenge(body.get("challenge_id"), body.get("code"), "signup")
+    return await create_verified_account(row["email"], row["payload"]["name"], row["payload"]["password_hash"], response, verified=True)
 
 @api_router.post("/auth/login")
-async def login(data: UserLogin, response: Response):
-    user = await db.users.find_one({"email": data.email.lower()}, {"_id": 0})
-    if not user or not user.get("password_hash"):
-        raise HTTPException(status_code=401, detail="Invalid credentials")
-    if not bcrypt.checkpw(data.password.encode(), user["password_hash"].encode()):
-        raise HTTPException(status_code=401, detail="Invalid credentials")
-
+async def login(data: UserLogin, response: Response, request: Request):
+    email = normalized_email(data.email)
+    await throttle_auth("login-email:" + email, 12, 900)
+    await throttle_auth("login-ip:" + (request.client.host if request.client else "unknown"), 60, 900)
+    user = await db.users.find_one({"email": email}, {"_id": 0})
+    if not user or not user.get("password_hash") or len(data.password.encode("utf-8")) > 72:
+        raise HTTPException(401, "Invalid credentials")
+    if not await asyncio.to_thread(bcrypt.checkpw, data.password.encode(), user["password_hash"].encode()):
+        raise HTTPException(401, "Invalid credentials")
+    if PRODUCTION and not user.get("email_verified"):
+        raise HTTPException(403, "Verify your email by resetting your password before signing in")
     token = await create_session(user["user_id"], response)
     return {"user_id": user["user_id"], "email": user["email"], "name": user["name"], "token": token}
 
+@api_router.post("/auth/password-reset/request")
+async def request_password_reset(request: Request):
+    body = await request.json()
+    email = normalized_email(body.get("email"))
+    if not SMTP_ENABLED:
+        raise HTTPException(503, "Password recovery is not configured")
+    await throttle_auth("reset-ip:" + (request.client.host if request.client else "unknown"), 15, 900)
+    user = await db.users.find_one({"email": email, "is_placeholder": {"$ne": True}}, {"_id": 0})
+    if user and user.get("password_hash"):
+        challenge = await issue_email_challenge(email, "reset", {"user_id": user["user_id"]})
+    else:
+        await throttle_auth(f"email:reset:{email}", 3, 900)
+        challenge = secrets.token_urlsafe(24)
+    return {"challenge_id": challenge, "message": "If this email belongs to an eligible account, a code has been sent."}
+
+@api_router.post("/auth/password-reset/confirm")
+async def confirm_password_reset(request: Request):
+    body = await request.json()
+    password = password_bytes(body.get("password"))
+    row = await consume_email_challenge(body.get("challenge_id"), body.get("code"), "reset")
+    password_hash = (await asyncio.to_thread(bcrypt.hashpw, password, bcrypt.gensalt())).decode()
+    uid = row["payload"]["user_id"]
+    updated = await db.users.update_one({"user_id": uid, "email": row["email"], "is_placeholder": {"$ne": True}}, {"$set": {"password_hash": password_hash, "email_verified": True}})
+    if not updated.matched_count:
+        raise HTTPException(400, "Account no longer exists")
+    await db.user_sessions.delete_many({"user_id": uid})
+    return {"message": "Password updated. Sign in with the new password."}
+
 @api_router.post("/auth/google-session")
 async def google_session(request: Request, response: Response):
+    if PRODUCTION or os.getenv("ALLOW_LEGACY_GOOGLE_AUTH", "false").lower() != "true":
+        raise HTTPException(503, "Legacy Google login is disabled; use a verified sign-in method")
     body = await request.json()
     session_id = body.get("session_id")
     if not session_id:
@@ -505,6 +645,7 @@ async def phone_login(data: PhoneLoginRequest, response: Response):
         user_id = existing["user_id"]
         name = existing.get("name", "")
         email = existing.get("email", "")
+        await db.users.update_one({"user_id": user_id}, {"$set": {"is_placeholder": False, "phone_verified": not USE_MOCK_OTP}})
     else:
         # Create new user with phone
         user_id = f"user_{uuid.uuid4().hex[:12]}"
@@ -513,6 +654,7 @@ async def phone_login(data: PhoneLoginRequest, response: Response):
         await db.users.insert_one({
             "user_id": user_id,
             "phone_number": phone,
+            "phone_verified": not USE_MOCK_OTP,
             "email": email,
             "name": name,
             "password_hash": "",
@@ -1907,8 +2049,14 @@ app.include_router(api_router)
 async def startup():
     await db.users.create_index("user_id", unique=True)
     await db.users.create_index("email")
+    await db.users.create_index("email", name="unique_nonempty_email", unique=True, partialFilterExpression={"email": {"$type": "string", "$gt": ""}})
+    await db.email_challenges.create_index("challenge_id", unique=True)
+    await db.email_challenges.create_index("expires_at", expireAfterSeconds=0)
+    await db.auth_rate_limits.create_index("expires_at", expireAfterSeconds=0)
     await db.users.create_index("phone_number")
+    await db.users.create_index("phone_number", name="unique_nonempty_phone", unique=True, partialFilterExpression={"phone_number": {"$type": "string", "$gt": ""}})
     await db.user_sessions.create_index("session_token", unique=True)
+    await db.user_sessions.create_index("expires_at", expireAfterSeconds=0)
     await db.groups.create_index("group_id", unique=True)
     await db.friendships.create_index("pair_key", unique=True)
     await db.friendships.create_index([("recipient", 1), ("status", 1)])
