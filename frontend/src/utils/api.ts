@@ -22,7 +22,9 @@ class ApiClient {
 
     if (!response.ok) {
       const errorText = await response.text();
-      throw new Error(errorText || `Request failed: ${response.status}`);
+      let detail = errorText;
+      try { const parsed = JSON.parse(errorText); detail = typeof parsed.detail === 'string' ? parsed.detail : 'Please check the entered values.'; } catch {}
+      throw new Error(detail || `Request failed: ${response.status}`);
     }
 
     return response.json();
