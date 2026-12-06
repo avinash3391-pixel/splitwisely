@@ -5,6 +5,7 @@ import {useRouter} from 'expo-router';
 import {useAuth} from '../src/context/AuthContext';
 import {api} from '../src/utils/api';
 import {Colors} from '../src/utils/colors';
+import {clearOffline,pendingExpenses} from '../src/utils/offline';
 import {exportFile} from '../src/utils/exportFile';
 export default function AccountSettings(){
   const {user,refreshUser,logout}=useAuth(),router=useRouter();
@@ -18,7 +19,7 @@ export default function AccountSettings(){
     <TouchableOpacity disabled={busy} style={st.button} onPress={()=>run(async()=>{await api.put('/api/account/preferences',{push_enabled:push,default_split:split,upi_id:upi});await refreshUser();Alert.alert('Preferences saved');})}><Text style={st.btnText}>Save preferences</Text></TouchableOpacity>
     <TouchableOpacity disabled={busy} style={st.card} onPress={()=>run(async()=>{const data=await api.get('/api/account/export');await exportFile('splitwisely-account.json',JSON.stringify(data,null,2),'application/json');})}><Text style={st.link}>Export my data (JSON)</Text><Text style={st.muted}>Contains private financial data. Store it securely.</Text></TouchableOpacity>
     <View style={st.card}><Text style={[st.heading,{color:Colors.danger}]}>Delete account</Text><Text style={st.muted}>Sign in again first. Resolve outstanding balances and transfer shared group ownership. Your profile and credentials will be removed; shared transaction records remain for other participants. Free-text records may still contain personal information.</Text><TextInput value={confirmation} onChangeText={setConfirmation} placeholder="Type DELETE" autoCapitalize="characters" style={st.input}/>
-    <TouchableOpacity disabled={busy||confirmation!=='DELETE'} onPress={()=>run(async()=>{await api.post('/api/account/delete',{confirm:confirmation});await logout();router.replace('/');})}><Text style={{color:Colors.danger,fontWeight:'700',opacity:confirmation==='DELETE'?1:.4}}>Permanently delete account</Text></TouchableOpacity></View>
+    <TouchableOpacity disabled={busy||confirmation!=='DELETE'} onPress={()=>run(async()=>{if(user&&(await pendingExpenses(user.user_id)).length)throw new Error('Resolve pending expenses before deleting your account');await api.post('/api/account/delete',{confirm:confirmation});if(user)await clearOffline(user.user_id).catch(()=>{});await logout();router.replace('/');})}><Text style={{color:Colors.danger,fontWeight:'700',opacity:confirmation==='DELETE'?1:.4}}>Permanently delete account</Text></TouchableOpacity></View>
   </ScrollView></SafeAreaView>;
 }
 const st=StyleSheet.create({page:{flex:1,backgroundColor:Colors.background},body:{padding:24,gap:16},title:{fontSize:28,fontWeight:'800',color:Colors.textPrimary},heading:{fontSize:17,fontWeight:'700',color:Colors.textPrimary},card:{padding:16,borderRadius:14,backgroundColor:Colors.surface,gap:12},muted:{color:Colors.textSecondary,lineHeight:21},link:{color:Colors.primaryDark,fontWeight:'700'},input:{borderWidth:1,borderColor:Colors.border,borderRadius:10,padding:12,color:Colors.textPrimary},button:{backgroundColor:Colors.primary,padding:16,borderRadius:12,alignItems:'center'},btnText:{color:'#fff',fontWeight:'700'}});
