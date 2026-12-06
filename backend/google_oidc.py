@@ -60,18 +60,21 @@ def install(s):
                 raise ValueError("Unverified identity")
             email=s.normalized_email(claims["email"])
             subject=claims["sub"]
+            authoritative=email.endswith("@gmail.com") or bool(claims.get("hd"))
             # Never merge an existing unverified password account into a Google identity.
             user=await s.db.users.find_one({"google_sub":subject,"deleted_at":{"$exists":False}})
             if not user:
                 existing=await s.db.users.find_one({"email":email})
                 if existing:
-                    if existing.get("deleted_at") or existing.get("google_sub") not in (None,subject) or (not existing.get("is_placeholder") and not existing.get("email_verified")):
+                    if not authoritative or existing.get("deleted_at") or existing.get("google_sub") not in (None,subject) or (not existing.get("is_placeholder") and not existing.get("email_verified")):
                         raise ValueError("Existing account requires verified recovery")
                     uid=existing["user_id"]
                     result=await s.db.users.update_one({"user_id":uid,"google_sub":{"$exists":False},"deleted_at":{"$exists":False}},{"$set":{"google_sub":subject,"email_verified":True,"is_placeholder":False}})
                     if not result.modified_count:
                         raise ValueError("Account changed")
                 else:
+                    if not authoritative:
+                        raise ValueError("Use email verification for this Google identity")
                     import uuid
                     uid="user_"+uuid.uuid4().hex
                     await s.db.users.insert_one({"user_id":uid,"email":email,"name":str(claims.get("name") or email.split("@")[0])[:100],"google_sub":subject,"email_verified":True,"password_hash":"","default_currency":"USD","created_at":datetime.now(timezone.utc)})
