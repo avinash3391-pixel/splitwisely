@@ -27,7 +27,7 @@ class ApiClient {
       throw new Error(detail || `Request failed: ${response.status}`);
     }
 
-    return response.json();
+    return response.headers.get('content-type')?.includes('text/csv') ? response.text() : response.json();
   }
 
   get(endpoint: string) {
