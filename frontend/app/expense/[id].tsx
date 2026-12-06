@@ -20,6 +20,7 @@ const CATEGORY_ICONS: Record<string, string> = {
 
 interface ExpenseDetail {
   expense_id: string;
+  revision?: number;
   group_id: string;
   group_name: string;
   description: string;
@@ -49,6 +50,7 @@ export default function ExpenseDetailScreen() {
   const [editSplits, setEditSplits] = useState<Record<string,string>>({});
   const [saving, setSaving] = useState(false);
   const [comments, setComments] = useState<any[]>([]);
+  const [history,setHistory] = useState<any[]>([]);
   const [newComment, setNewComment] = useState('');
   const [addingComment, setAddingComment] = useState(false);
 
@@ -58,12 +60,14 @@ export default function ExpenseDetailScreen() {
 
   const fetchExpense = async () => {
     try {
-      const [data, cmts] = await Promise.all([
+      const [data, cmts, revisions] = await Promise.all([
         api.get(`/api/expenses/${id}`),
         api.get(`/api/expenses/${id}/comments`),
+        api.get(`/api/expenses/${id}/history`),
       ]);
       setExpense(data);
       setComments(cmts);
+      setHistory(revisions);
       setEditDesc(data.description);
       setEditAmount(data.amount.toString());
       setEditNotes(data.notes || '');
@@ -84,6 +88,7 @@ export default function ExpenseDetailScreen() {
     setSaving(true);
     try {
       await api.put(`/api/expenses/${id}`, {
+        revision: expense?.revision || 0,
         description: editDesc.trim(),
         amount: parseFloat(editAmount),
         notes: editNotes,
@@ -100,7 +105,7 @@ export default function ExpenseDetailScreen() {
   };
 
   const handleDelete = () => {
-    Alert.alert('Delete Expense', 'This action cannot be undone.', [
+    Alert.alert('Delete Expense', 'You can restore this expense from group transaction history.', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete', style: 'destructive',
@@ -268,6 +273,9 @@ export default function ExpenseDetailScreen() {
             </View>
           )}
 
+          {history.length > 0 && <View style={styles.section}><Text style={styles.sectionTitle}>CHANGE HISTORY</Text>
+            {history.map((event,index)=><View key={index} style={{paddingVertical:10,borderBottomWidth:1,borderColor:Colors.border}}><Text style={{color:Colors.textPrimary,fontWeight:'600'}}>{event.user_name} · {event.action}</Text><Text style={{color:Colors.textSecondary}}>{new Date(event.at).toLocaleString()}</Text><Text style={{color:Colors.textSecondary}}>Previous amount: {event.before.currency} {event.before.amount}</Text></View>)}
+          </View>}
           {/* Comments Section */}
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>COMMENTS ({comments.length})</Text>
