@@ -1,9 +1,10 @@
 import React, { useState, useCallback } from 'react';
 import {
-  View, Text, TouchableOpacity, StyleSheet, ScrollView,
+  View, Text, StyleSheet, ScrollView,
   ActivityIndicator, RefreshControl
 } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
+import {MotionTouchable as TouchableOpacity,Reveal,Skeleton} from '../../src/components/Motion';
 import { Feather } from '@expo/vector-icons';
 import { useAuth } from '../../src/context/AuthContext';
 import { api } from '../../src/utils/api';
@@ -70,9 +71,7 @@ export default function DashboardScreen() {
   if (loading) {
     return (
       <SafeAreaView style={styles.container}>
-        <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color={Colors.primary} />
-        </View>
+        <View style={{padding:24,gap:16}} accessibilityLabel="Loading dashboard"><Skeleton style={{height:44,width:'65%'}}/><Skeleton style={{height:180}}/><View style={{flexDirection:'row',gap:10}}>{[1,2,3].map(i=><Skeleton key={i} style={{flex:1,height:100}}/>)}</View>{[1,2,3].map(i=><Skeleton key={i} style={{height:64}}/>)}</View>
       </SafeAreaView>
     );
   }
@@ -85,7 +84,7 @@ export default function DashboardScreen() {
       >
         {/* Header */}
         <View style={styles.header}>
-          <View>
+          <View style={{flex:1}}>
             <Text style={styles.greeting}>Hello,</Text>
             <Text style={styles.userName}>{user?.name || 'there'}</Text>
           </View>
@@ -112,7 +111,7 @@ export default function DashboardScreen() {
         </ScrollView>}
         {offline&&<View style={{padding:12,backgroundColor:Colors.warningLight,borderRadius:10,marginBottom:12}}><Text style={{color:Colors.textPrimary,fontWeight:'600'}}>Offline · balances may be out of date. New expenses will sync later.</Text></View>}
         {/* Balance Card */}
-        <View style={styles.balanceCard}>
+        <Reveal style={styles.balanceCard}>
           <Text style={styles.balanceLabel}>OVERALL BALANCE · {activeBalance?.currency || user?.default_currency || 'USD'}</Text>
           <Text style={styles.balanceAmount}>
             {!activeBalance?'Unavailable':((activeBalance.net_balance||0)>=0?'+':'-')+currencySymbol+formatAmount(activeBalance.net_balance||0)}
@@ -137,13 +136,13 @@ export default function DashboardScreen() {
               </View>
             </View>
           </View>
-        </View>
+        </Reveal>
 
         <TouchableOpacity onPress={()=>router.push('/outbox' as any)} style={{padding:12,marginBottom:12,backgroundColor:Colors.surface,borderRadius:12}}><Text style={{color:Colors.primaryDark,fontWeight:'600'}}>Pending offline expenses & sync</Text></TouchableOpacity>
         {/* Quick Actions */}
         <View style={styles.quickActions}>
           <TouchableOpacity
-            testID="quick-add-expense-btn"
+            haptic testID="quick-add-expense-btn"
             style={styles.quickActionBtn}
             onPress={() => router.push('/add-expense')}
             activeOpacity={0.7}
@@ -155,7 +154,7 @@ export default function DashboardScreen() {
           </TouchableOpacity>
 
           <TouchableOpacity
-            testID="quick-settle-up-btn"
+            haptic testID="quick-settle-up-btn"
             style={styles.quickActionBtn}
             onPress={() => router.push('/settle-up')}
             activeOpacity={0.7}
@@ -290,7 +289,7 @@ const styles = StyleSheet.create({
     ...Shadows.sm,
   },
   balanceCard: {
-    backgroundColor: Colors.primary, borderRadius: BorderRadius.lg,
+    backgroundColor: Colors.primaryDark, borderRadius: 26,
     padding: Spacing.lg, marginBottom: Spacing.lg, ...Shadows.md,
   },
   balanceLabel: {
@@ -298,7 +297,7 @@ const styles = StyleSheet.create({
     letterSpacing: 1, marginBottom: Spacing.sm,
   },
   balanceAmount: {
-    fontSize: 44, fontWeight: '800', letterSpacing: -1.5, color: Colors.textInverse,
+    fontSize: 40, fontWeight: '800', letterSpacing: -1.5, color: Colors.textInverse,
     fontVariant: ['tabular-nums'], marginBottom: Spacing.md,
   },
   balanceRow: { flexDirection: 'row', justifyContent: 'space-between' },
