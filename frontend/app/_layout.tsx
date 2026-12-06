@@ -82,6 +82,7 @@ export default function RootLayout() {
         <Stack.Screen name="group-history" />
         <Stack.Screen name="group-settings" />
         <Stack.Screen name="account-settings" />
+        <Stack.Screen name="outbox" />
         <Stack.Screen name="phone-login" />
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="group/[id]" options={{ presentation: 'card' }} />
