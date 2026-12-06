@@ -91,6 +91,19 @@ async def test_only_owner_can_delete_group(monkeypatch):
     assert exc.value.status_code == 403
 
 def test_routes_registered():
-    routes = {(route.path, method) for route in server.app.routes for method in getattr(route,"methods",[]) or []}
+    routes = {(path, method.upper()) for path, operations in server.app.openapi()["paths"].items() for method in operations}
     for path,method in [("/api/groups/invite/{invite_code}","GET"),("/api/groups/join/{invite_code}","POST"),("/api/currency/convert","POST"),("/api/groups/{group_id}/export","GET")]:
         assert (path,method) in routes
+
+def test_month_end_and_leap_year_recurrence():
+    from datetime import datetime, timezone
+    first = datetime(2024, 1, 31, tzinfo=timezone.utc)
+    second = server.next_occurrence(first, "monthly", 31)
+    assert second.day == 29 and second.month == 2
+    third = server.next_occurrence(second, "monthly", 31)
+    assert third.day == 31 and third.month == 3
+    assert server.next_occurrence(second, "yearly", 29, 2).day == 28
+
+def test_friendship_key_order_independent():
+    assert server.friendship_key("a", "b") == server.friendship_key("b", "a")
+    assert server.friendship_key("a", "c") != server.friendship_key("a", "b")
