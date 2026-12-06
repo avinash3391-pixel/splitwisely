@@ -12,6 +12,8 @@ from pydantic import BaseModel, Field
 from typing import List, Optional, Dict
 from datetime import datetime, timezone, timedelta
 import bcrypt
+import re
+from decimal import Decimal, InvalidOperation, ROUND_FLOOR
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
@@ -47,7 +49,8 @@ push_client = httpx.AsyncClient(
 TWILIO_ACCOUNT_SID = os.environ.get('TWILIO_ACCOUNT_SID', '')
 TWILIO_AUTH_TOKEN = os.environ.get('TWILIO_AUTH_TOKEN', '')
 TWILIO_VERIFY_SERVICE = os.environ.get('TWILIO_VERIFY_SERVICE', '')
-USE_MOCK_OTP = not (TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN and TWILIO_VERIFY_SERVICE)
+USE_MOCK_OTP = os.getenv("ALLOW_DEV_OTP", "").lower() == "true" and os.getenv("APP_ENV", "development") == "development"
+OTP_CONFIGURED = bool(TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN and TWILIO_VERIFY_SERVICE)
 
 # Currency exchange rates cache
 exchange_rates_cache = {
@@ -58,13 +61,12 @@ exchange_rates_cache = {
 
 # Initialize Twilio client if configured
 twilio_client = None
-if not USE_MOCK_OTP:
+if OTP_CONFIGURED and not USE_MOCK_OTP:
     try:
         from twilio.rest import Client
         twilio_client = Client(TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN)
     except ImportError:
-        USE_MOCK_OTP = True
-        logger.warning("Twilio not installed, using mock OTP")
+        logging.warning("Twilio not installed; phone authentication unavailable")
 
 app = FastAPI()
 api_router = APIRouter(prefix="/api")
@@ -178,6 +180,79 @@ async def get_current_user(request: Request) -> dict:
         raise HTTPException(status_code=401, detail="User not found")
     return user
 
+async def require_group(group_id: str, user: dict, owner: bool = False) -> dict:
+    group = await db.groups.find_one({"group_id": group_id, "members.user_id": user["user_id"]}, {"_id": 0})
+    if not group:
+        raise HTTPException(404, "Group not found")
+    if owner and group.get("created_by") != user["user_id"]:
+        raise HTTPException(403, "Only the group owner can perform this action")
+    return group
+
+async def require_expense(expense_id: str, user: dict) -> dict:
+    expense = await db.expenses.find_one({"expense_id": expense_id}, {"_id": 0})
+    if not expense:
+        raise HTTPException(404, "Expense not found")
+    await require_group(expense["group_id"], user)
+    return expense
+
+def amount_units(value, currency: str = "USD", positive: bool = True) -> int:
+    if currency not in {c["code"] for c in CURRENCIES}:
+        raise HTTPException(400, "Unsupported currency")
+    scale = 1 if currency in {"JPY", "KRW"} else 100
+    try:
+        d = Decimal(str(value))
+        units = d * scale
+        if not d.is_finite() or units != units.to_integral_value() or d > Decimal("1000000000") or d < 0 or (positive and d == 0):
+            raise ValueError()
+        return int(units)
+    except (InvalidOperation, ValueError, TypeError, OverflowError):
+        raise HTTPException(400, "Invalid amount or currency precision")
+
+def units_amount(units: int, currency: str) -> float:
+    return units / (1 if currency in {"JPY", "KRW"} else 100)
+
+def validated_splits(amount, currency, split_type, raw_splits, member_ids):
+    total = amount_units(amount, currency)
+    if split_type == "equal":
+        entries = raw_splits or [{"user_id": uid} for uid in member_ids]
+        weights = [Decimal(1)] * len(entries)
+    elif split_type in {"percentage", "shares", "exact"}:
+        entries = raw_splits
+        if not entries or not all(isinstance(x, dict) for x in entries):
+            raise HTTPException(400, "Splits required")
+        key = {"percentage": "percentage", "shares": "shares", "exact": "amount"}[split_type]
+        try:
+            weights = [Decimal(str(x[key])) for x in entries]
+            if any(not w.is_finite() or w < 0 or w > Decimal("1000000000") for w in weights):
+                raise ValueError()
+        except (InvalidOperation, ValueError, KeyError, TypeError):
+            raise HTTPException(400, "Invalid split values")
+    else:
+        raise HTTPException(400, "Invalid split type")
+    ids = [x.get("user_id") for x in entries]
+    if not ids or any(not isinstance(uid, str) or uid not in member_ids for uid in ids) or len(set(ids)) != len(ids):
+        raise HTTPException(400, "Split participants must be unique group members")
+    if split_type == "exact":
+        parts = [amount_units(w, currency, positive=False) for w in weights]
+        if sum(parts) != total:
+            raise HTTPException(400, "Exact splits must add up to expense amount")
+    else:
+        denominator = sum(weights)
+        if denominator <= 0 or (split_type == "percentage" and denominator != 100):
+            raise HTTPException(400, "Invalid split total")
+        quotas = [Decimal(total) * w / denominator for w in weights]
+        parts = [int(q.to_integral_value(rounding=ROUND_FLOOR)) for q in quotas]
+        order = sorted(range(len(parts)), key=lambda i: (-(quotas[i] - parts[i]), ids[i]))
+        for i in order[:total - sum(parts)]:
+            parts[i] += 1
+    result = []
+    for i, uid in enumerate(ids):
+        item = {"user_id": uid, "amount": units_amount(parts[i], currency)}
+        if split_type in {"percentage", "shares"}:
+            item[split_type] = float(weights[i])
+        result.append(item)
+    return result
+
 async def create_session(user_id: str, response: Response) -> str:
     session_token = f"st_{uuid.uuid4().hex}"
     await db.user_sessions.insert_one({
@@ -287,7 +362,11 @@ async def logout(request: Request, response: Response):
 @api_router.post("/auth/phone/send-otp")
 async def send_phone_otp(data: PhoneOTPRequest):
     """Send OTP to phone number for verification"""
+    if not USE_MOCK_OTP and twilio_client is None:
+        raise HTTPException(503, "Phone verification is not configured")
     phone = data.phone_number.strip()
+    if not re.fullmatch(r"\+[1-9][0-9]{6,14}", phone):
+        raise HTTPException(400, "Invalid phone number")
     if not phone.startswith('+'):
         raise HTTPException(status_code=400, detail="Phone number must include country code (e.g., +1234567890)")
     
@@ -322,7 +401,11 @@ async def send_phone_otp(data: PhoneOTPRequest):
 @api_router.post("/auth/phone/verify-otp")
 async def verify_phone_otp(data: PhoneOTPVerify):
     """Verify OTP code"""
+    if not USE_MOCK_OTP and twilio_client is None:
+        raise HTTPException(503, "Phone verification is not configured")
     phone = data.phone_number.strip()
+    if not re.fullmatch(r"\+[1-9][0-9]{6,14}", phone):
+        raise HTTPException(400, "Invalid phone number")
     code = data.code.strip()
     
     if USE_MOCK_OTP:
@@ -360,7 +443,11 @@ async def verify_phone_otp(data: PhoneOTPVerify):
 @api_router.post("/auth/phone/login")
 async def phone_login(data: PhoneLoginRequest, response: Response):
     """Login or register with phone number"""
+    if not USE_MOCK_OTP and twilio_client is None:
+        raise HTTPException(503, "Phone verification is not configured")
     phone = data.phone_number.strip()
+    if not re.fullmatch(r"\+[1-9][0-9]{6,14}", phone):
+        raise HTTPException(400, "Invalid phone number")
     code = data.code.strip()
     
     # First verify OTP
@@ -413,13 +500,17 @@ async def phone_login(data: PhoneLoginRequest, response: Response):
 async def link_phone_to_account(data: LinkPhoneRequest, request: Request, response: Response):
     """Link phone number to existing account (unified account)"""
     user = await get_current_user(request)
+    if not USE_MOCK_OTP and twilio_client is None:
+        raise HTTPException(503, "Phone verification is not configured")
     phone = data.phone_number.strip()
+    if not re.fullmatch(r"\+[1-9][0-9]{6,14}", phone):
+        raise HTTPException(400, "Invalid phone number")
     code = data.code.strip()
     
     # Verify OTP first
     if USE_MOCK_OTP:
         otp_record = await db.phone_otps.find_one({"phone_number": phone})
-        if not otp_record or otp_record.get("code") != code:
+        if not otp_record or otp_record.get("code") != code or otp_record["expires_at"].replace(tzinfo=timezone.utc) <= datetime.now(timezone.utc):
             raise HTTPException(status_code=401, detail="Invalid OTP")
     else:
         try:
@@ -450,8 +541,11 @@ class RegisterPushBody(BaseModel):
     device_token: str
 
 @api_router.post("/register-push", status_code=201)
-async def register_push(body: RegisterPushBody):
+async def register_push(body: RegisterPushBody, request: Request):
     """Register device for push notifications"""
+    user = await get_current_user(request)
+    if body.user_id != user["user_id"]:
+        raise HTTPException(403, "Cannot register another user's device")
     try:
         resp = await push_client.post("/api/v1/push/users/register", json=body.model_dump())
         if resp.status_code == 401:
@@ -503,6 +597,7 @@ async def send_payment_reminder(request: Request):
     
     if not group_id:
         raise HTTPException(400, "group_id required")
+    await require_group(group_id, user)
     
     group = await db.groups.find_one({"group_id": group_id}, {"_id": 0})
     if not group:
@@ -542,6 +637,10 @@ async def send_payment_reminder(request: Request):
 @api_router.get("/users/search")
 async def search_users(q: str, request: Request):
     await get_current_user(request)
+    q = q.strip()
+    if len(q) < 3:
+        return []
+    q = re.escape(q[:100])
     # Search by email OR phone number
     users = await db.users.find(
         {
@@ -736,11 +835,13 @@ async def list_groups(request: Request):
 @api_router.get("/groups/{group_id}")
 async def get_group(group_id: str, request: Request):
     user = await get_current_user(request)
+    await require_group(group_id, user)
     return await get_group_response(group_id)
 
 @api_router.post("/groups/{group_id}/members")
 async def add_group_member(group_id: str, request: Request):
     user = await get_current_user(request)
+    await require_group(group_id, user)
     body = await request.json()
     identifier = body.get("identifier") or body.get("email", "")
     identifier = identifier.strip()
@@ -774,7 +875,7 @@ async def add_group_member(group_id: str, request: Request):
 
 @api_router.delete("/groups/{group_id}")
 async def delete_group(group_id: str, request: Request):
-    await get_current_user(request)
+    await require_group(group_id, await get_current_user(request), owner=True)
     await db.groups.delete_one({"group_id": group_id})
     await db.expenses.delete_many({"group_id": group_id})
     await db.settlements.delete_many({"group_id": group_id})
@@ -792,28 +893,12 @@ async def create_expense(data: ExpenseCreate, request: Request):
     expense_id = f"exp_{uuid.uuid4().hex[:12]}"
     member_ids = [m["user_id"] for m in group["members"]]
 
-    # Calculate splits based on type
-    splits = []
-    if data.split_type == "equal":
-        share = round(data.amount / len(member_ids), 2)
-        remainder = round(data.amount - share * len(member_ids), 2)
-        for i, mid in enumerate(member_ids):
-            amt = share + (remainder if i == 0 else 0)
-            splits.append({"user_id": mid, "amount": round(amt, 2)})
-    elif data.split_type == "percentage":
-        for s in data.splits:
-            amt = round(data.amount * s.get("percentage", 0) / 100, 2)
-            splits.append({"user_id": s["user_id"], "amount": amt, "percentage": s.get("percentage", 0)})
-    elif data.split_type == "shares":
-        total_shares = sum(s.get("shares", 1) for s in data.splits)
-        for s in data.splits:
-            amt = round(data.amount * s.get("shares", 1) / total_shares, 2)
-            splits.append({"user_id": s["user_id"], "amount": amt, "shares": s.get("shares", 1)})
-    elif data.split_type == "exact":
-        for s in data.splits:
-            splits.append({"user_id": s["user_id"], "amount": round(s.get("amount", 0), 2)})
-    else:
-        raise HTTPException(status_code=400, detail="Invalid split_type")
+    await require_group(data.group_id, user)
+    if data.paid_by not in member_ids:
+        raise HTTPException(400, "Payer must be a group member")
+    if not data.description.strip():
+        raise HTTPException(400, "Description required")
+    splits = validated_splits(data.amount, data.currency, data.split_type, data.splits, member_ids)
 
     expense = {
         "expense_id": expense_id, "group_id": data.group_id,
@@ -837,7 +922,7 @@ async def create_expense(data: ExpenseCreate, request: Request):
 
 @api_router.get("/expenses")
 async def list_expenses(group_id: str, request: Request):
-    await get_current_user(request)
+    await require_group(group_id, await get_current_user(request))
     expenses = await db.expenses.find(
         {"group_id": group_id}, {"_id": 0}
     ).sort("created_at", -1).to_list(500)
@@ -846,6 +931,7 @@ async def list_expenses(group_id: str, request: Request):
 @api_router.delete("/expenses/{expense_id}")
 async def delete_expense(expense_id: str, request: Request):
     user = await get_current_user(request)
+    await require_expense(expense_id, user)
     expense = await db.expenses.find_one({"expense_id": expense_id}, {"_id": 0})
     if not expense:
         raise HTTPException(status_code=404, detail="Expense not found")
@@ -862,6 +948,11 @@ async def delete_expense(expense_id: str, request: Request):
 @api_router.post("/settlements")
 async def create_settlement(data: SettlementCreate, request: Request):
     user = await get_current_user(request)
+    group = await require_group(data.group_id, user)
+    ids = {m["user_id"] for m in group["members"]}
+    if data.from_user == data.to_user or not {data.from_user, data.to_user}.issubset(ids) or user["user_id"] not in {data.from_user, data.to_user}:
+        raise HTTPException(400, "Settlement must involve you and another group member")
+    amount_units(data.amount, data.currency)
     settlement_id = f"stl_{uuid.uuid4().hex[:12]}"
 
     settlement = {
@@ -887,7 +978,7 @@ async def create_settlement(data: SettlementCreate, request: Request):
 
 @api_router.get("/settlements")
 async def list_settlements(group_id: str, request: Request):
-    await get_current_user(request)  # auth check
+    await require_group(group_id, await get_current_user(request))
     settlements = await db.settlements.find(
         {"group_id": group_id}, {"_id": 0}
     ).sort("created_at", -1).to_list(500)
@@ -907,6 +998,7 @@ async def add_activity(activity_type: str, group_id: str, description: str, user
 async def list_activities(request: Request, group_id: Optional[str] = None):
     user = await get_current_user(request)
     if group_id:
+        await require_group(group_id, user)
         query = {"group_id": group_id}
     else:
         groups = await db.groups.find(
@@ -993,9 +1085,9 @@ def simplify_debts(net_balances: Dict[str, float]) -> List[Dict]:
     debtors = []
     creditors = []
     for uid, balance in net_balances.items():
-        if balance < -0.01:
+        if balance <= -0.01:
             debtors.append([-balance, uid])
-        elif balance > 0.01:
+        elif balance >= 0.01:
             creditors.append([balance, uid])
 
     debtors.sort(reverse=True)
@@ -1005,7 +1097,7 @@ def simplify_debts(net_balances: Dict[str, float]) -> List[Dict]:
     i, j = 0, 0
     while i < len(debtors) and j < len(creditors):
         amount = min(debtors[i][0], creditors[j][0])
-        if amount > 0.01:
+        if amount >= 0.01:
             transactions.append({
                 "from_user": debtors[i][1],
                 "to_user": creditors[j][1],
@@ -1022,7 +1114,7 @@ def simplify_debts(net_balances: Dict[str, float]) -> List[Dict]:
 
 @api_router.get("/groups/{group_id}/balances")
 async def get_group_balances(group_id: str, request: Request):
-    await get_current_user(request)
+    await require_group(group_id, await get_current_user(request))
     group = await db.groups.find_one({"group_id": group_id}, {"_id": 0})
     if not group:
         raise HTTPException(status_code=404, detail="Group not found")
@@ -1273,7 +1365,7 @@ async def get_friends(request: Request):
 # ─── EXPENSE DETAIL/EDIT ─────────────────────────────────
 @api_router.get("/expenses/{expense_id}")
 async def get_expense_detail(expense_id: str, request: Request):
-    await get_current_user(request)
+    await require_expense(expense_id, await get_current_user(request))
     expense = await db.expenses.find_one({"expense_id": expense_id}, {"_id": 0})
     if not expense:
         raise HTTPException(status_code=404, detail="Expense not found")
@@ -1290,6 +1382,7 @@ async def get_expense_detail(expense_id: str, request: Request):
 @api_router.put("/expenses/{expense_id}")
 async def update_expense(expense_id: str, request: Request):
     user = await get_current_user(request)
+    await require_expense(expense_id, user)
     body = await request.json()
     expense = await db.expenses.find_one({"expense_id": expense_id}, {"_id": 0})
     if not expense:
@@ -1300,18 +1393,22 @@ async def update_expense(expense_id: str, request: Request):
         if field in body:
             update[field] = body[field]
 
-    if "amount" in update and "split_type" not in body:
-        # Recalculate equal splits
-        group = await db.groups.find_one({"group_id": expense["group_id"]}, {"_id": 0})
-        if group and expense.get("split_type") == "equal":
-            member_ids = [m["user_id"] for m in group["members"]]
-            share = round(update["amount"] / len(member_ids), 2)
-            remainder = round(update["amount"] - share * len(member_ids), 2)
-            splits = []
-            for i, mid in enumerate(member_ids):
-                amt = share + (remainder if i == 0 else 0)
-                splits.append({"user_id": mid, "amount": round(amt, 2)})
-            update["splits"] = splits
+    group = await require_group(expense["group_id"], user)
+    currency = update.get("currency", expense["currency"])
+    amount = update.get("amount", expense["amount"])
+    amount_units(amount, currency)
+    if not str(update.get("description", expense["description"])).strip():
+        raise HTTPException(400, "Description required")
+    if any(k in body for k in ("amount", "currency", "split_type", "splits", "paid_by")):
+        split_type = body.get("split_type", expense["split_type"])
+        payer = body.get("paid_by", expense["paid_by"])
+        member_ids = [m["user_id"] for m in group["members"]]
+        if payer not in member_ids:
+            raise HTTPException(400, "Invalid payer")
+        raw = body.get("splits", expense["splits"])
+        if split_type == "exact" and "splits" not in body and amount != expense["amount"]:
+            raise HTTPException(400, "Provide updated exact splits")
+        update.update({"split_type": split_type, "paid_by": payer, "splits": validated_splits(amount, currency, split_type, raw, member_ids)})
 
     if update:
         await db.expenses.update_one({"expense_id": expense_id}, {"$set": update})
@@ -1333,6 +1430,10 @@ async def send_reminder(request: Request):
     to_user_id = body.get("to_user_id")
     group_id = body.get("group_id")
     amount = body.get("amount", 0)
+    group = await require_group(group_id, user)
+    if to_user_id == user["user_id"] or to_user_id not in {m["user_id"] for m in group["members"]}:
+        raise HTTPException(400, "Recipient must be another group member")
+    amount_units(amount)
 
     to_user = await db.users.find_one({"user_id": to_user_id}, {"_id": 0, "password_hash": 0})
     if not to_user:
@@ -1378,6 +1479,12 @@ async def get_categories():
 async def create_recurring_expense(request: Request):
     user = await get_current_user(request)
     body = await request.json()
+    group = await require_group(body.get("group_id"), user)
+    if body.get("paid_by") not in {m["user_id"] for m in group["members"]}:
+        raise HTTPException(400, "Payer must be a group member")
+    amount_units(body.get("amount"), body.get("currency", "USD"))
+    if body.get("frequency", "monthly") not in {"weekly", "fortnightly", "monthly", "yearly"}:
+        raise HTTPException(400, "Unsupported recurrence")
 
     recurring_id = f"rec_{uuid.uuid4().hex[:12]}"
     recurring = {
@@ -1409,6 +1516,7 @@ async def create_recurring_expense(request: Request):
 async def list_recurring_expenses(request: Request, group_id: Optional[str] = None):
     user = await get_current_user(request)
     if group_id:
+        await require_group(group_id, user)
         query = {"group_id": group_id}
     else:
         groups = await db.groups.find(
@@ -1421,7 +1529,11 @@ async def list_recurring_expenses(request: Request, group_id: Optional[str] = No
 
 @api_router.delete("/recurring-expenses/{recurring_id}")
 async def delete_recurring(recurring_id: str, request: Request):
-    await get_current_user(request)
+    user = await get_current_user(request)
+    rec = await db.recurring_expenses.find_one({"recurring_id": recurring_id})
+    if not rec:
+        raise HTTPException(404, "Recurring expense not found")
+    await require_group(rec["group_id"], user)
     await db.recurring_expenses.delete_one({"recurring_id": recurring_id})
     return {"message": "Recurring expense deleted"}
 
@@ -1432,6 +1544,7 @@ async def trigger_recurring(recurring_id: str, request: Request):
     rec = await db.recurring_expenses.find_one({"recurring_id": recurring_id}, {"_id": 0})
     if not rec:
         raise HTTPException(status_code=404, detail="Recurring expense not found")
+    await require_group(rec["group_id"], user)
 
     group = await db.groups.find_one({"group_id": rec["group_id"]}, {"_id": 0})
     if not group:
@@ -1475,7 +1588,7 @@ async def search_expenses(request: Request, q: str = "", category: str = "", min
 
     query: dict = {"group_id": {"$in": group_ids}}
     if q:
-        query["description"] = {"$regex": q, "$options": "i"}
+        query["description"] = {"$regex": re.escape(q[:200]), "$options": "i"}
     if category:
         query["category"] = category
     if min_amount > 0:
@@ -1493,6 +1606,7 @@ async def search_expenses(request: Request, q: str = "", category: str = "", min
 @api_router.post("/groups/{group_id}/invite-link")
 async def create_invite_link(group_id: str, request: Request):
     user = await get_current_user(request)
+    await require_group(group_id, user)
     group = await db.groups.find_one({"group_id": group_id}, {"_id": 0})
     if not group:
         raise HTTPException(status_code=404, detail="Group not found")
@@ -1506,14 +1620,25 @@ async def create_invite_link(group_id: str, request: Request):
         "uses": 0,
         "max_uses": 50,
         "active": True,
+        "expires_at": datetime.now(timezone.utc) + timedelta(days=7),
         "created_at": datetime.now(timezone.utc)
     })
     return {"invite_code": invite_code, "group_name": group["name"]}
 
+@api_router.get("/groups/invite/{invite_code}")
+async def preview_invite(invite_code: str):
+    invite = await db.group_invites.find_one({"invite_code": invite_code, "active": True, "expires_at": {"$gt": datetime.now(timezone.utc)}, "$expr": {"$lt": ["$uses", "$max_uses"]}}, {"_id": 0})
+    if not invite:
+        raise HTTPException(404, "Invalid or expired invitation")
+    group = await db.groups.find_one({"group_id": invite["group_id"]}, {"name": 1, "_id": 0})
+    if not group:
+        raise HTTPException(404, "Invalid or expired invitation")
+    return {"group_name": group["name"], "expires_at": invite["expires_at"]}
+
 @api_router.post("/groups/join/{invite_code}")
 async def join_via_invite(invite_code: str, request: Request):
     user = await get_current_user(request)
-    invite = await db.group_invites.find_one({"invite_code": invite_code, "active": True}, {"_id": 0})
+    invite = await db.group_invites.find_one({"invite_code": invite_code, "active": True, "expires_at": {"$gt": datetime.now(timezone.utc)}}, {"_id": 0})
     if not invite:
         raise HTTPException(status_code=404, detail="Invalid or expired invite link")
 
@@ -1525,8 +1650,23 @@ async def join_via_invite(invite_code: str, request: Request):
         return {"message": "Already a member", "group_id": group["group_id"]}
 
     new_member = {"user_id": user["user_id"], "email": user["email"], "name": user["name"]}
-    await db.groups.update_one({"group_id": invite["group_id"]}, {"$push": {"members": new_member}})
-    await db.group_invites.update_one({"invite_code": invite_code}, {"$inc": {"uses": 1}})
+    reserved = await db.group_invites.update_one(
+        {"invite_code": invite_code, "active": True, "expires_at": {"$gt": datetime.now(timezone.utc)}, "$expr": {"$lt": ["$uses", "$max_uses"]}},
+        {"$inc": {"uses": 1}}
+    )
+    if not reserved.modified_count:
+        raise HTTPException(409, "Invite expired or usage limit reached")
+    try:
+        joined = await db.groups.update_one({"group_id": invite["group_id"], "members.user_id": {"$ne": user["user_id"]}}, {"$push": {"members": new_member}})
+    except Exception:
+        await db.group_invites.update_one({"invite_code": invite_code}, {"$inc": {"uses": -1}})
+        raise
+    if not joined.modified_count:
+        await db.group_invites.update_one({"invite_code": invite_code}, {"$inc": {"uses": -1}})
+        current = await db.groups.find_one({"group_id": invite["group_id"], "members.user_id": user["user_id"]})
+        if not current:
+            raise HTTPException(404, "Group not found")
+        return {"message": "Already a member", "group_id": invite["group_id"]}
 
     await add_activity(
         "member_added", invite["group_id"],
@@ -1540,6 +1680,7 @@ async def join_via_invite(invite_code: str, request: Request):
 @api_router.post("/expenses/{expense_id}/comments")
 async def add_comment(expense_id: str, request: Request):
     user = await get_current_user(request)
+    await require_expense(expense_id, user)
     body = await request.json()
     text = body.get("text", "").strip()
     if not text:
@@ -1558,7 +1699,7 @@ async def add_comment(expense_id: str, request: Request):
 
 @api_router.get("/expenses/{expense_id}/comments")
 async def get_comments(expense_id: str, request: Request):
-    await get_current_user(request)
+    await require_expense(expense_id, await get_current_user(request))
     comments = await db.expense_comments.find(
         {"expense_id": expense_id}, {"_id": 0}
     ).sort("created_at", 1).to_list(100)
@@ -1573,12 +1714,11 @@ async def root():
     return {"message": "Splitwisely API", "version": "1.0.0"}
 
 # ─── APP SETUP ────────────────────────────────────────────
-app.include_router(api_router)
 
 app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,
-    allow_origins=["*"],
+    allow_origins=[x.strip() for x in os.getenv("CORS_ORIGINS", "http://localhost:8081,http://127.0.0.1:8081").split(",") if x.strip()],
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -1648,10 +1788,9 @@ async def convert_currency(request: Request):
 
 # ─── EXPORT ENDPOINTS ─────────────────────────────────────
 @api_router.get("/groups/{group_id}/export")
-async def export_group_summary(group_id: str, format: str = "json", request: Request = None):
+async def export_group_summary(group_id: str, request: Request, format: str = "json"):
     """Export group summary as JSON (CSV/PDF would need additional libraries)"""
-    if request:
-        await get_current_user(request)
+    await require_group(group_id, await get_current_user(request))
     
     group = await db.groups.find_one({"group_id": group_id}, {"_id": 0})
     if not group:
@@ -1718,6 +1857,8 @@ async def export_group_summary(group_id: str, format: str = "json", request: Req
         return Response(content="\n".join(csv_lines), media_type="text/csv")
     
     return summary
+
+app.include_router(api_router)
 
 @app.on_event("startup")
 async def startup():
