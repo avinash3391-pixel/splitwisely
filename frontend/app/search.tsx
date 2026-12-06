@@ -35,22 +35,25 @@ export default function SearchScreen() {
   const [results, setResults] = useState<SearchExpense[]>([]);
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
+  const [currency,setCurrency]=useState(''),[start,setStart]=useState(''),[end,setEnd]=useState(''),[min,setMin]=useState(''),[max,setMax]=useState(''),[more,setMore]=useState(false),[error,setError]=useState('');
 
-  const handleSearch = useCallback(async () => {
-    setLoading(true);
+  const handleSearch = useCallback(async (append=false) => {
+    setLoading(true);setError('');
     setSearched(true);
     try {
       const params = new URLSearchParams();
       if (query.trim()) params.append('q', query.trim());
       if (selectedCategory !== 'All') params.append('category', selectedCategory);
+      for(const [k,v] of Object.entries({currency:currency.toUpperCase(),start_date:start,end_date:end,min_amount:min,max_amount:max}))if(v)params.append(k,v);
+      params.append('limit','50');params.append('offset',String(append?results.length:0));
       const data = await api.get(`/api/expenses/search/all?${params.toString()}`);
-      setResults(data);
-    } catch (e) {
-      console.error('Search error:', e);
+      setResults(old=>append?[...old,...data]:data);setMore(data.length===50);
+    } catch (e:any) {
+      setError(e.message||'Search failed');
     } finally {
       setLoading(false);
     }
-  }, [query, selectedCategory]);
+  }, [query, selectedCategory,currency,start,end,min,max,results.length]);
 
   useFocusEffect(
     useCallback(() => {
@@ -83,7 +86,7 @@ export default function SearchScreen() {
             placeholderTextColor={Colors.secondary}
             value={query}
             onChangeText={setQuery}
-            onSubmitEditing={handleSearch}
+            onSubmitEditing={()=>handleSearch()}
             returnKeyType="search"
             autoFocus
           />
@@ -94,6 +97,8 @@ export default function SearchScreen() {
           )}
         </View>
 
+        <View style={{gap:8,marginTop:10}}>{[{v:currency,set:setCurrency,label:'Currency code (optional)'},{v:start,set:setStart,label:'From YYYY-MM-DD'},{v:end,set:setEnd,label:'To YYYY-MM-DD'},{v:min,set:setMin,label:'Minimum amount'},{v:max,set:setMax,label:'Maximum amount'}].map(f=><TextInput key={f.label} accessibilityLabel={f.label} placeholder={f.label} value={f.v} onChangeText={f.set} style={{padding:9,borderWidth:1,borderColor:Colors.border,borderRadius:8,color:Colors.textPrimary}}/>)}</View>
+        {error?<Text style={{color:Colors.danger}}>{error}</Text>:null}
         {/* Category Filter */}
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.categoryScroll}>
           {CATEGORIES.map((cat) => (
@@ -114,7 +119,7 @@ export default function SearchScreen() {
         <TouchableOpacity
           testID="search-btn"
           style={styles.searchBtn}
-          onPress={handleSearch}
+          onPress={()=>handleSearch()}
           activeOpacity={0.7}
         >
           <Feather name="search" size={18} color={Colors.textInverse} />
@@ -160,6 +165,7 @@ export default function SearchScreen() {
                 </View>
               </TouchableOpacity>
             ))}
+            {more&&<TouchableOpacity onPress={()=>handleSearch(true)} style={styles.searchBtn}><Text style={styles.searchBtnText}>Load more</Text></TouchableOpacity>}
           </>
         )}
       </ScrollView>
