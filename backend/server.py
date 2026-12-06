@@ -1074,6 +1074,7 @@ async def delete_group(group_id: str, request: Request):
 async def create_expense(data: ExpenseCreate, request: Request):
     user = await get_current_user(request)
     group = await require_group(data.group_id,user)
+    amount_units(data.amount,data.currency)
     fingerprint = hashlib.sha256(json.dumps(data.model_dump(),sort_keys=True,separators=(",",":"),allow_nan=False).encode()).hexdigest() if data.operation_id else None
     if data.operation_id:
         if not re.fullmatch(r"[A-Za-z0-9_-]{16,100}",data.operation_id):
@@ -1826,26 +1827,43 @@ async def trigger_recurring(recurring_id: str, request: Request):
     return await materialize_recurring(rec, datetime.now(timezone.utc))
 
 @api_router.get("/expenses/search/all")
-async def search_expenses(request: Request, q: str = "", category: str = "", min_amount: float = 0, max_amount: float = 999999):
+async def search_expenses(request: Request, q: str = "", category: str = "", min_amount: float = 0, max_amount: float = 1000000000, currency: str = "", group_id: str = "", start_date: str = "", end_date: str = "", offset: int = 0, limit: int = 100):
     user = await get_current_user(request)
     groups = await db.groups.find(
         {"members.user_id": user["user_id"]}, {"group_id": 1, "name": 1, "_id": 0}
-    ).to_list(100)
+    ).to_list(None)
     group_ids = [g["group_id"] for g in groups]
     group_map = {g["group_id"]: g["name"] for g in groups}
 
     query: dict = {"group_id": {"$in": group_ids}, "deleted_at": {"$exists": False}}
+    if offset<0 or not 1<=limit<=200 or min_amount<0 or max_amount<min_amount: raise HTTPException(400,"Invalid search filters")
+    if group_id:
+        if group_id not in group_ids: raise HTTPException(404,"Group not found")
+        query["group_id"]=group_id
+    if currency:
+        amount_units(0,currency,False)
+        query["currency"]=currency
+    if start_date or end_date:
+        # Legacy records use creation date when no expense_date has been recorded.
+        if start_date: validated_expense_date(start_date)
+        if end_date: validated_expense_date(end_date)
+        if start_date and end_date and start_date>end_date: raise HTTPException(400,"Invalid date range")
+        date_filter={}
+        legacy_filter={}
+        if start_date: date_filter["$gte"]=start_date; legacy_filter["$gte"]=datetime.fromisoformat(start_date).replace(tzinfo=timezone.utc)
+        if end_date: date_filter["$lte"]=end_date; legacy_filter["$lt"]=datetime.fromisoformat(end_date).replace(tzinfo=timezone.utc)+timedelta(days=1)
+        query["$and"]=[{"$or":[{"expense_date":date_filter},{"expense_date":{"$exists":False},"created_at":legacy_filter}]}]
     if q:
-        query["description"] = {"$regex": re.escape(q[:200]), "$options": "i"}
+        query["$or"]=[{key:{"$regex":re.escape(q[:200]),"$options":"i"}} for key in ("description","notes")]
     if category:
         query["category"] = category
     if min_amount > 0:
         query["amount"] = {"$gte": min_amount}
-    if max_amount < 999999:
+    if max_amount < 1000000000:
         query.setdefault("amount", {})
         query["amount"]["$lte"] = max_amount
 
-    expenses = await db.expenses.find(query, {"_id": 0, "history": 0}).sort("created_at", -1).to_list(200)
+    expenses = await db.expenses.find(query, {"_id": 0, "history": 0}).sort([("created_at",-1),("expense_id",1)]).skip(offset).to_list(limit)
     for exp in expenses:
         exp["group_name"] = group_map.get(exp["group_id"], "Unknown")
     return expenses
@@ -2094,8 +2112,10 @@ def validate_receipt_items(items,amount,currency,splits,member_ids):
 import sys
 import google_oidc
 import account_group_routes
+import receipt_fx_routes
 google_oidc.install(sys.modules[__name__])
 account_group_routes.install(sys.modules[__name__])
+receipt_fx_routes.install(sys.modules[__name__])
 app.include_router(api_router)
 
 @app.on_event("startup")
@@ -2119,6 +2139,7 @@ async def startup():
     await db.friendships.create_index([("recipient", 1), ("status", 1)])
     await db.friendships.create_index([("sender", 1), ("status", 1)])
     await db.groups.create_index("members.user_id")
+    await db.receipts.create_index("expense_id",unique=True)
     await db.expenses.create_index("expense_id", unique=True)
     await db.expenses.create_index("group_id")
     await db.expenses.create_index([("group_id", 1), ("created_at", -1)])
