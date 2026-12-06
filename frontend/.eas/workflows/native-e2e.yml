@@ -17,10 +17,10 @@ jobs:
     needs: [build_android]
     params:
       build_id: ${{ needs.build_android.outputs.build_id }}
-      flow_path: .maestro/expense-flow.yaml
+      flow_path: ['.maestro/expense-flow.yaml', '.maestro/invite-flow.yaml']
   test_ios:
     type: maestro
     needs: [build_ios]
     params:
       build_id: ${{ needs.build_ios.outputs.build_id }}
-      flow_path: .maestro/expense-flow.yaml
+      flow_path: ['.maestro/expense-flow.yaml', '.maestro/invite-flow.yaml']
