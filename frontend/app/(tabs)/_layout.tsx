@@ -86,6 +86,17 @@ export default function TabLayout() {
         }}
       />
       <Tabs.Screen
+        name="friends-tab"
+        options={{
+          title: 'Friends',
+          tabBarIcon: ({color, focused}) => (
+            <View style={[styles.iconContainer, focused && styles.iconContainerActive]}>
+              <Feather name="user-plus" size={22} color={color}/>
+            </View>
+          ),
+        }}
+      />
+      <Tabs.Screen
         name="activity"
         options={{
           title: 'Activity',
