@@ -77,6 +77,7 @@ export default function RootLayout() {
         <Stack.Screen name="index" />
         <Stack.Screen name="signup" />
         <Stack.Screen name="reset-password" />
+        <Stack.Screen name="notifications" />
         <Stack.Screen name="join" />
         <Stack.Screen name="group-history" />
         <Stack.Screen name="phone-login" />
