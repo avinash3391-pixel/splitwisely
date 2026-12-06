@@ -29,6 +29,8 @@ export interface Group {
   created_by: string;
   created_at: string;
   your_balance?: number;
+  balance_currency?: string;
+  your_balances?: {currency: string; balance: number}[];
   balances?: Balance[];
   simplified_debts?: SimplifiedDebt[];
 }
@@ -76,12 +78,14 @@ export interface Activity {
 }
 
 export interface Balance {
+  currency: string;
   user_id: string;
   name: string;
   balance: number;
 }
 
 export interface SimplifiedDebt {
+  currency: string;
   from_user: string;
   from_name: string;
   to_user: string;
@@ -90,6 +94,8 @@ export interface SimplifiedDebt {
 }
 
 export interface UserBalance {
+  currency: string;
+  by_currency?: UserBalance[];
   total_owed: number;
   total_owe: number;
   net_balance: number;
