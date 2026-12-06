@@ -6,6 +6,7 @@ import {
 import { useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { useAuth } from '../../src/context/AuthContext';
+import CurrencyPicker from '../../src/components/CurrencyPicker';
 import { api } from '../../src/utils/api';
 import { Colors, Spacing, BorderRadius, Shadows, getAvatarColor } from '../../src/utils/colors';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -152,27 +153,7 @@ export default function ProfileScreen() {
               <Text style={styles.settingLabel}>Default Currency</Text>
             </View>
             {editing ? (
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.currencyRow}>
-                {CURRENCIES.map((c) => (
-                  <TouchableOpacity
-                    key={c.code}
-                    testID={`currency-${c.code}`}
-                    style={[
-                      styles.currencyChip,
-                      currency === c.code && styles.currencyChipActive,
-                    ]}
-                    onPress={() => setCurrency(c.code)}
-                    activeOpacity={0.7}
-                  >
-                    <Text style={[
-                      styles.currencyChipText,
-                      currency === c.code && styles.currencyChipTextActive,
-                    ]}>
-                      {c.symbol} {c.code}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </ScrollView>
+              <CurrencyPicker value={currency} onChange={setCurrency}/>
             ) : (
               <Text style={styles.settingValue}>{user?.default_currency || 'USD'}</Text>
             )}
