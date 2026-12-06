@@ -47,7 +47,9 @@ export async function saveExpense(uid:string,payload:any){
     const key=prefix(uid,'outbox');
     let rows=await read<Queued[]>(key,[]);
     if(rows.length>=50)throw new Error('Synchronize or discard pending expenses first');
-    if(!rows.some(x=>x.id===id)){rows.push({id,payload:body,state:'pending'});await write(key,rows);}
+    const previous=rows.find(x=>x.id===id);
+    if(previous&&JSON.stringify(previous.payload)!==JSON.stringify(body))throw new Error('This operation is already pending with different data. Review the outbox before creating a replacement.');
+    if(!previous){rows.push({id,payload:body,state:'pending'});await write(key,rows);}
     try{await api.post('/api/expenses',body);await write(key,rows.filter(x=>x.id!==id));return 'saved';}
     catch(e:any){
       if(e instanceof ApiError && e.status>=400 && e.status<500 && e.status!==408 && e.status!==429){
