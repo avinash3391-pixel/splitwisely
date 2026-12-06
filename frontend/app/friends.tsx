@@ -1,7 +1,7 @@
 import React, { useState, useCallback } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, ScrollView,
-  ActivityIndicator, RefreshControl
+  ActivityIndicator, RefreshControl, TextInput, Alert
 } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
@@ -17,19 +17,24 @@ interface Friend {
   balance: number;
   balances: {currency: string; balance: number}[];
   shared_groups: string[];
+  private_group_id?: string;
 }
 
 export default function FriendsScreen() {
   const { user } = useAuth();
   const router = useRouter();
   const [friends, setFriends] = useState<Friend[]>([]);
+  const [requests, setRequests] = useState<{request_id:string; direction:'incoming'|'outgoing'; name:string}[]>([]);
+  const [identifier, setIdentifier] = useState('');
+  const [sending, setSending] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
   const fetchFriends = useCallback(async () => {
     try {
-      const data = await api.get('/api/friends');
+      const [data, pending] = await Promise.all([api.get('/api/friends'), api.get('/api/friends/requests')]);
       setFriends(data);
+      setRequests(pending);
     } catch (e) {
       console.error('Fetch friends error:', e);
     } finally {
@@ -44,6 +49,25 @@ export default function FriendsScreen() {
     }, [fetchFriends])
   );
 
+  async function sendRequest() {
+    if (!identifier.trim() || sending) return;
+    setSending(true);
+    try {
+      await api.post('/api/friends/requests', {identifier: identifier.trim()});
+      setIdentifier('');
+      await fetchFriends();
+    } catch (e: any) { Alert.alert('Could not send request', e.message || 'Please try again'); }
+    finally { setSending(false); }
+  }
+  async function respond(id: string, action: string) {
+    if (sending) return;
+    setSending(true);
+    try {
+      await api.post('/api/friends/requests/' + id + '/respond', {action});
+      await fetchFriends();
+    } catch (e: any) { Alert.alert('Could not update request', e.message || 'Please try again'); }
+    finally { setSending(false); }
+  }
   const totals: Record<string, {owed:number; owe:number}> = {};
   for (const friend of friends) for (const row of friend.balances || []) {
     const total = totals[row.currency] ||= {owed:0, owe:0};
@@ -76,6 +100,20 @@ export default function FriendsScreen() {
           <Text style={styles.title}>Friends</Text>
         </View>
 
+        <View style={{backgroundColor: Colors.surface, borderRadius: 12, padding: 14, gap: 10, marginBottom: 16}}>
+          <Text style={{fontWeight:'700',fontSize:16,color:Colors.textPrimary}}>Add a friend</Text>
+          <TextInput accessibilityLabel="Friend email or phone number" autoCapitalize="none" autoCorrect={false} value={identifier} onChangeText={setIdentifier} placeholder="Registered email or +91 phone" placeholderTextColor={Colors.secondary} style={{borderWidth:1,borderColor:Colors.border,borderRadius:8,padding:12,color:Colors.textPrimary}}/>
+          <TouchableOpacity accessibilityRole="button" disabled={sending || !identifier.trim()} onPress={sendRequest} style={{padding:12,borderRadius:8,backgroundColor:Colors.primary,opacity:sending || !identifier.trim() ? 0.5 : 1}}>
+            <Text style={{color:'#fff',fontWeight:'700',textAlign:'center'}}>Send friend request</Text>
+          </TouchableOpacity>
+          {requests.map(req => <View key={req.request_id} style={{borderTopWidth:1,borderColor:Colors.border,paddingTop:10,gap:8}}>
+            <Text style={{color:Colors.textPrimary,fontWeight:'600'}}>{req.name} · {req.direction === 'incoming' ? 'Incoming request' : 'Request sent'}</Text>
+            <View style={{flexDirection:'row',gap:20}}>
+              {req.direction === 'incoming' && <TouchableOpacity disabled={sending} onPress={() => respond(req.request_id, 'accept')}><Text style={{color:Colors.primary,fontWeight:'700'}}>Accept</Text></TouchableOpacity>}
+              <TouchableOpacity disabled={sending} onPress={() => respond(req.request_id, req.direction === 'incoming' ? 'decline' : 'cancel')}><Text style={{color:Colors.danger}}>{req.direction === 'incoming' ? 'Decline' : 'Cancel'}</Text></TouchableOpacity>
+            </View>
+          </View>)}
+        </View>
         {Object.entries(totals).map(([currency, total]) => <View key={currency} style={styles.summaryRow}>
           <View style={[styles.summaryCard, {borderLeftColor: Colors.success}]}><Text style={styles.summaryLabel}>Owed to you · {currency}</Text><Text style={[styles.summaryAmount, {color: Colors.success}]}>{currency} {total.owed.toFixed(2)}</Text></View>
           <View style={[styles.summaryCard, {borderLeftColor: Colors.danger}]}><Text style={styles.summaryLabel}>You owe · {currency}</Text><Text style={[styles.summaryAmount, {color: Colors.danger}]}>{currency} {total.owe.toFixed(2)}</Text></View>
@@ -85,7 +123,7 @@ export default function FriendsScreen() {
           <View style={styles.emptyState}>
             <Feather name="user-plus" size={48} color={Colors.border} />
             <Text style={styles.emptyText}>No friends yet</Text>
-            <Text style={styles.emptySubtext}>Create a group and add members to see friends here</Text>
+            <Text style={styles.emptySubtext}>Send a friend request or join a shared group</Text>
           </View>
         ) : (
           friends.map((friend) => (
@@ -96,6 +134,7 @@ export default function FriendsScreen() {
               <View style={styles.friendInfo}>
                 <Text style={styles.friendName}>{friend.name}</Text>
                 <Text style={styles.friendEmail}>{friend.email}</Text>
+                {friend.private_group_id ? <TouchableOpacity accessibilityRole="button" onPress={() => router.push(('/group/' + friend.private_group_id) as any)}><Text style={{color:Colors.primary,fontWeight:'700',marginVertical:6}}>Private expenses · Open</Text></TouchableOpacity> : null}
                 <View style={styles.groupTags}>
                   {friend.shared_groups.slice(0, 2).map((g, i) => (
                     <View key={i} style={styles.groupTag}>
