@@ -1,17 +1,17 @@
 // Splitwise-inspired jewel tone color palette
 export const Colors = {
   // Core Colors
-  background: '#F5F5F7',
+  background: '#F4F7F5',
   surface: '#FFFFFF',
   surfaceSecondary: '#F0F0F2',
   
   // Brand Colors - Splitwise Teal
-  primary: '#1CC29F',
-  primaryDark: '#17A085',
-  primaryLight: '#E8F8F4',
+  primary: '#176B55',
+  primaryDark: '#104B3D',
+  primaryLight: '#E3F2EA',
   
   // Secondary Colors
-  secondary: '#8E8E93',
+  secondary: '#64736C',
   
   // Jewel Tones for avatars and accents
   teal: '#1CC29F',
@@ -25,22 +25,22 @@ export const Colors = {
   
   // Semantic Colors
   border: '#E5E5EA',
-  success: '#1CC29F',
+  success: '#16734E',
   successLight: '#E8F8F4',
-  danger: '#FF3B30',
+  danger: '#B42318',
   dangerLight: '#FFEBEE',
   warning: '#FF9500',
   warningLight: '#FFF3E0',
   
   // Text Colors
-  textPrimary: '#1C1C1E',
-  textSecondary: '#8E8E93',
+  textPrimary: '#182822',
+  textSecondary: '#64736C',
   textTertiary: '#AEAEB2',
   textInverse: '#FFFFFF',
   
   // Balance Colors
-  positive: '#1CC29F',  // You are owed
-  negative: '#FF6B6B',  // You owe
+  positive: '#16734E',  // You are owed
+  negative: '#B42318',  // You owe
 };
 
 // Avatar colors array for random assignment
