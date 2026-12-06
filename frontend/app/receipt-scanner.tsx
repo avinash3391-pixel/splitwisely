@@ -7,6 +7,7 @@ import { useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { useAuth } from '../src/context/AuthContext';
+import {storeReceiptDraft} from '../src/utils/receiptDraft';
 import { api } from '../src/utils/api';
 import { Colors, Spacing, BorderRadius, Shadows } from '../src/utils/colors';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -56,18 +57,10 @@ export default function ReceiptScannerScreen() {
     }
   };
 
-  const useResult = () => {
-    if (result) {
-      router.push({
-        pathname: '/add-expense',
-        params: {
-          prefillAmount: result.total?.toString() || '',
-          prefillDescription: result.store || 'Receipt expense',
-          prefillCategory: result.suggested_category || 'Others',
-          prefillCurrency: result.currency || user?.default_currency || 'USD',
-        }
-      });
-    }
+  const useResult=()=>{
+    if(!result)return;
+    storeReceiptDraft({items:(result.items||[]).map((i:any)=>({name:String(i.name||''),amount:i.price==null?'':String(i.price),participants:[]})),description:result.store||'Receipt expense',amount:String(result.total||''),currency:result.currency||user?.default_currency||'USD',category:result.suggested_category||'Others'});
+    router.push('/add-expense');
   };
 
   return (
