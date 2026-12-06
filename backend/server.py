@@ -607,16 +607,17 @@ async def send_payment_reminder(request: Request):
         raise HTTPException(404, "Group not found")
     
     # Calculate balances
-    net = await compute_net_balances(group_id)
-    simplified = simplify_debts(net)
-    
+    currencies = (await compute_currency_balances([group_id]))[group_id]
+    simplified = [d for net in currencies.values() for d in simplify_debts(net)]
+
     # Find people who owe the current user
     recipients = []
     member_map = {m["user_id"]: m["name"] for m in group["members"]}
     
     for debt in simplified:
         if debt["to_user"] == user["user_id"]:
-            recipients.append(debt["from_user"])
+            if debt["from_user"] not in recipients:
+                recipients.append(debt["from_user"])
     
     if not recipients:
         return {"message": "No pending payments to remind", "reminders_sent": 0}
@@ -819,21 +820,15 @@ async def create_group(data: GroupCreate, request: Request):
 @api_router.get("/groups")
 async def list_groups(request: Request):
     user = await get_current_user(request)
-    groups = await db.groups.find(
-        {"members.user_id": user["user_id"]}, {"_id": 0}
-    ).to_list(100)
+    groups = await db.groups.find({"members.user_id": user["user_id"]}, {"_id": 0}).to_list(None)
+    all_balances = await compute_currency_balances([g["group_id"] for g in groups])
+    preferred = user.get("default_currency", "USD")
+    for group in groups:
+        group["your_balances"] = [{"currency": c, "balance": net.get(user["user_id"], 0)} for c, net in sorted(all_balances[group["group_id"]].items()) if net.get(user["user_id"], 0) != 0]
+        group["your_balance"] = next((b["balance"] for b in group["your_balances"] if b["currency"] == preferred), 0)
+        group["balance_currency"] = preferred
+    return groups
 
-    # Batch compute balances for all groups at once (optimized)
-    group_ids = [g["group_id"] for g in groups]
-    all_balances = await compute_batch_net_balances(group_ids)
-
-    result = []
-    for g in groups:
-        balances = all_balances.get(g["group_id"], {})
-        user_balance = balances.get(user["user_id"], 0)
-        g["your_balance"] = round(user_balance, 2)
-        result.append(g)
-    return result
 
 @api_router.get("/groups/{group_id}")
 async def get_group(group_id: str, request: Request):
@@ -1018,27 +1013,41 @@ def ledger_cents(value):
     # Legacy database stores decimal major units as BSON doubles.
     return int((Decimal(str(value)) * 100).quantize(Decimal("1")))
 
-async def compute_net_balances(group_id: str) -> Dict[str, float]:
-    return (await compute_batch_net_balances([group_id])).get(group_id, {})
-
-async def compute_batch_net_balances(group_ids: List[str]) -> Dict[str, Dict[str, float]]:
+async def compute_currency_balances(group_ids: List[str]) -> dict:
+    """Return group -> currency -> user -> major-unit balance, without FX netting."""
     nets = {gid: {} for gid in group_ids}
     if not group_ids:
         return nets
-    def add(gid, uid, amount):
-        net = nets[gid]
+    def add(gid, currency, uid, amount):
+        net = nets[gid].setdefault(currency, {})
         net[uid] = net.get(uid, 0) + amount
     async for exp in db.expenses.find({"group_id": {"$in": group_ids}}, {"_id": 0}):
+        currency = exp.get("currency", "USD")
         for split in exp["splits"]:
             if split["user_id"] != exp["paid_by"]:
                 units = ledger_cents(split["amount"])
-                add(exp["group_id"], split["user_id"], -units)
-                add(exp["group_id"], exp["paid_by"], units)
+                add(exp["group_id"], currency, split["user_id"], -units)
+                add(exp["group_id"], currency, exp["paid_by"], units)
     async for stl in db.settlements.find({"group_id": {"$in": group_ids}}, {"_id": 0}):
+        currency = stl.get("currency", "USD")
         units = ledger_cents(stl["amount"])
-        add(stl["group_id"], stl["from_user"], units)
-        add(stl["group_id"], stl["to_user"], -units)
-    return {gid: {uid: units / 100 for uid, units in net.items()} for gid, net in nets.items()}
+        add(stl["group_id"], currency, stl["from_user"], units)
+        add(stl["group_id"], currency, stl["to_user"], -units)
+    return {gid: {currency: {uid: units / 100 for uid, units in net.items()} for currency, net in currencies.items()} for gid, currencies in nets.items()}
+
+async def compute_net_balances(group_id: str, currency: str = "USD") -> Dict[str, float]:
+    return (await compute_currency_balances([group_id])).get(group_id, {}).get(currency, {})
+
+async def compute_batch_net_balances(group_ids: List[str], currency: str = "USD") -> Dict[str, Dict[str, float]]:
+    return {gid: currencies.get(currency, {}) for gid, currencies in (await compute_currency_balances(group_ids)).items()}
+
+def currency_group_response(group, currencies):
+    names = {m["user_id"]: m["name"] for m in group["members"]}
+    balances, debts = [], []
+    for currency, net in sorted(currencies.items()):
+        balances.extend({"user_id": uid, "name": names.get(uid, "Unknown"), "balance": amount, "currency": currency} for uid, amount in net.items() if amount != 0)
+        debts.extend({**debt, "from_name": names.get(debt["from_user"], "Unknown"), "to_name": names.get(debt["to_user"], "Unknown"), "currency": currency} for debt in simplify_debts(net))
+    return {"balances": balances, "simplified_debts": debts}
 
 def simplify_debts(net_balances: Dict[str, float]) -> List[Dict]:
     debtors, creditors = [], []
@@ -1066,97 +1075,48 @@ def simplify_debts(net_balances: Dict[str, float]) -> List[Dict]:
 
 @api_router.get("/groups/{group_id}/balances")
 async def get_group_balances(group_id: str, request: Request):
-    await require_group(group_id, await get_current_user(request))
-    group = await db.groups.find_one({"group_id": group_id}, {"_id": 0})
-    if not group:
-        raise HTTPException(status_code=404, detail="Group not found")
+    group = await require_group(group_id, await get_current_user(request))
+    return currency_group_response(group, (await compute_currency_balances([group_id]))[group_id])
 
-    net = await compute_net_balances(group_id)
-    simplified = simplify_debts(net)
-
-    member_map = {m["user_id"]: m["name"] for m in group["members"]}
-    balances = []
-    for uid, balance in net.items():
-        balances.append({
-            "user_id": uid,
-            "name": member_map.get(uid, "Unknown"),
-            "balance": round(balance, 2)
-        })
-
-    debts = []
-    for t in simplified:
-        debts.append({
-            "from_user": t["from_user"],
-            "from_name": member_map.get(t["from_user"], "Unknown"),
-            "to_user": t["to_user"],
-            "to_name": member_map.get(t["to_user"], "Unknown"),
-            "amount": t["amount"]
-        })
-
-    return {"balances": balances, "simplified_debts": debts}
 
 @api_router.get("/user/balance")
 async def get_user_balance(request: Request):
     user = await get_current_user(request)
-    groups = await db.groups.find(
-        {"members.user_id": user["user_id"]}, {"_id": 0}
-    ).to_list(100)
+    uid = user["user_id"]
+    preferred = user.get("default_currency", "USD")
+    groups = await db.groups.find({"members.user_id": uid}, {"_id": 0}).to_list(None)
+    all_balances = await compute_currency_balances([g["group_id"] for g in groups])
+    totals = {}
+    for group in groups:
+        names = {m["user_id"]: m["name"] for m in group["members"]}
+        for currency, net in all_balances[group["group_id"]].items():
+            row = totals.setdefault(currency, {"total_owed": 0, "total_owe": 0, "people": {}})
+            value = ledger_cents(net.get(uid, 0))
+            row["total_owed"] += max(value, 0)
+            row["total_owe"] += max(-value, 0)
+            for debt in simplify_debts(net):
+                if debt["from_user"] == uid:
+                    other, sign = debt["to_user"], -1
+                elif debt["to_user"] == uid:
+                    other, sign = debt["from_user"], 1
+                else:
+                    continue
+                person = row["people"].setdefault(other, {"name": names.get(other, "Unknown"), "amount": 0})
+                person["amount"] += sign * ledger_cents(debt["amount"])
+    by_currency = []
+    for currency, row in sorted(totals.items()):
+        by_currency.append({"currency": currency, "total_owed": row["total_owed"] / 100, "total_owe": row["total_owe"] / 100, "net_balance": (row["total_owed"] - row["total_owe"]) / 100, "by_person": [{"user_id": other, "name": p["name"], "amount": p["amount"] / 100} for other, p in row["people"].items() if p["amount"]]})
+    legacy = next((r for r in by_currency if r["currency"] == preferred), {"currency": preferred, "total_owed": 0, "total_owe": 0, "net_balance": 0, "by_person": []})
+    return {**legacy, "by_currency": by_currency}
 
-    # Batch compute balances for all groups at once (optimized)
-    group_ids = [g["group_id"] for g in groups]
-    all_balances = await compute_batch_net_balances(group_ids)
-
-    total_owed = 0
-    total_owe = 0
-    by_person = {}
-
-    for g in groups:
-        net = all_balances.get(g["group_id"], {})
-        user_net = net.get(user["user_id"], 0)
-        if user_net > 0:
-            total_owed += user_net
-        elif user_net < 0:
-            total_owe += abs(user_net)
-
-        simplified = simplify_debts(net)
-        member_map = {m["user_id"]: m["name"] for m in g["members"]}
-        for t in simplified:
-            if t["from_user"] == user["user_id"]:
-                name = member_map.get(t["to_user"], "Unknown")
-                by_person[name] = by_person.get(name, 0) - t["amount"]
-            elif t["to_user"] == user["user_id"]:
-                name = member_map.get(t["from_user"], "Unknown")
-                by_person[name] = by_person.get(name, 0) + t["amount"]
-
-    return {
-        "total_owed": round(total_owed, 2),
-        "total_owe": round(total_owe, 2),
-        "net_balance": round(total_owed - total_owe, 2),
-        "by_person": [{
-            "name": name,
-            "amount": round(amt, 2)
-        } for name, amt in by_person.items() if abs(amt) > 0.01]
-    }
 
 async def get_group_response(group_id: str):
     group = await db.groups.find_one({"group_id": group_id}, {"_id": 0})
     if not group:
-        raise HTTPException(status_code=404, detail="Group not found")
-    net = await compute_net_balances(group_id)
-    simplified = simplify_debts(net)
-    member_map = {m["user_id"]: m["name"] for m in group["members"]}
-
-    group["balances"] = [
-        {"user_id": uid, "name": member_map.get(uid, "Unknown"), "balance": round(b, 2)}
-        for uid, b in net.items()
-    ]
-    group["simplified_debts"] = [
-        {"from_user": t["from_user"], "from_name": member_map.get(t["from_user"], "Unknown"),
-         "to_user": t["to_user"], "to_name": member_map.get(t["to_user"], "Unknown"),
-         "amount": t["amount"]}
-        for t in simplified
-    ]
+        raise HTTPException(404, "Group not found")
+    group.update(currency_group_response(group, (await compute_currency_balances([group_id]))[group_id]))
     return group
+
 
 # ─── AI ROUTES ────────────────────────────────────────────
 @api_router.post("/ai/categorize")
@@ -1247,97 +1207,69 @@ async def ai_scan_receipt(request: Request):
         raise HTTPException(422, "Could not reliably read receipt; enter the expense manually")
 
 @api_router.get("/analytics/spending")
-async def get_spending_analytics(request: Request, days: int = 30):
+async def get_spending_analytics(request: Request, days: int = 30, currency: Optional[str] = None):
     user = await get_current_user(request)
-    groups = await db.groups.find(
-        {"members.user_id": user["user_id"]}, {"_id": 0}
-    ).to_list(100)
-    group_ids = [g["group_id"] for g in groups]
-
+    if not 1 <= days <= 3660:
+        raise HTTPException(400, "Invalid date range")
+    groups = await db.groups.find({"members.user_id": user["user_id"]}, {"_id": 0}).to_list(None)
+    names = {g["group_id"]: g["name"] for g in groups}
     cutoff = datetime.now(timezone.utc) - timedelta(days=days)
-    expenses = await db.expenses.find(
-        {"group_id": {"$in": group_ids}, "created_at": {"$gte": cutoff}},
-        {"_id": 0}
-    ).to_list(5000)
+    by_currency = {}
+    async for exp in db.expenses.find({"group_id": {"$in": list(names)}, "created_at": {"$gte": cutoff}}, {"_id": 0}):
+        share = sum(ledger_cents(part["amount"]) for part in exp.get("splits", []) if part["user_id"] == user["user_id"])
+        if share <= 0:
+            continue
+        code = exp.get("currency", "USD")
+        row = by_currency.setdefault(code, {"total": 0, "count": 0, "category": {}, "month": {}, "group": {}})
+        row["total"] += share
+        row["count"] += 1
+        for key, label in [("category", exp.get("category", "Others")), ("month", str(exp["created_at"])[:7]), ("group", names[exp["group_id"]])]:
+            row[key][label] = row[key].get(label, 0) + share
+    preferred = currency or user.get("default_currency", "USD")
+    if currency is None and preferred not in by_currency and by_currency:
+        preferred = sorted(by_currency)[0]
+    row = by_currency.get(preferred, {"total": 0, "count": 0, "category": {}, "month": {}, "group": {}})
+    def values(key, descending=True):
+        return [{key: name, "amount": amount / 100} for name, amount in sorted(row[key].items(), key=(lambda x: -x[1]) if descending else (lambda x: x[0]))]
+    return {"currency": preferred, "available_currencies": sorted(by_currency), "total_spent": row["total"] / 100, "expense_count": row["count"], "by_category": values("category"), "by_month": values("month", False), "by_group": values("group"), "top_category": max(row["category"], key=row["category"].get) if row["category"] else "None"}
 
-    # By category
-    by_category = {}
-    by_month = {}
-    by_group = {}
-    total_spent = 0
-
-    for exp in expenses:
-        user_share = 0
-        for split in exp.get("splits", []):
-            if split["user_id"] == user["user_id"]:
-                user_share = split["amount"]
-                break
-
-        if user_share > 0:
-            total_spent += user_share
-            cat = exp.get("category", "Others")
-            by_category[cat] = by_category.get(cat, 0) + user_share
-
-            month_key = exp["created_at"].strftime("%Y-%m") if hasattr(exp["created_at"], "strftime") else str(exp["created_at"])[:7]
-            by_month[month_key] = by_month.get(month_key, 0) + user_share
-
-            gid = exp["group_id"]
-            gname = next((g["name"] for g in groups if g["group_id"] == gid), "Unknown")
-            by_group[gname] = by_group.get(gname, 0) + user_share
-
-    return {
-        "total_spent": round(total_spent, 2),
-        "by_category": [{"category": k, "amount": round(v, 2)} for k, v in sorted(by_category.items(), key=lambda x: -x[1])],
-        "by_month": [{"month": k, "amount": round(v, 2)} for k, v in sorted(by_month.items())],
-        "by_group": [{"group": k, "amount": round(v, 2)} for k, v in sorted(by_group.items(), key=lambda x: -x[1])],
-        "expense_count": len(expenses),
-        "top_category": max(by_category, key=by_category.get) if by_category else "None",
-    }
 
 # ─── FRIENDS ROUTES ───────────────────────────────────────
 @api_router.get("/friends")
 async def get_friends(request: Request):
     user = await get_current_user(request)
-    groups = await db.groups.find(
-        {"members.user_id": user["user_id"]}, {"_id": 0}
-    ).to_list(100)
-
-    friends_map = {}
-    for g in groups:
-        for m in g["members"]:
-            if m["user_id"] != user["user_id"] and m["user_id"] not in friends_map:
-                friends_map[m["user_id"]] = {
-                    "user_id": m["user_id"],
-                    "name": m["name"],
-                    "email": m["email"],
-                    "shared_groups": []
-                }
-            if m["user_id"] != user["user_id"]:
-                friends_map[m["user_id"]]["shared_groups"].append(g["name"])
-
-    # Batch compute balances for all groups at once (optimized)
-    group_ids = [g["group_id"] for g in groups]
-    all_balances = await compute_batch_net_balances(group_ids)
-
-    # Calculate balance with each friend
-    friends_list = []
-    for friend_id, friend_data in friends_map.items():
-        balance = 0
-        for g in groups:
-            member_ids = [m["user_id"] for m in g["members"]]
-            if friend_id not in member_ids:
+    uid = user["user_id"]
+    preferred = user.get("default_currency", "USD")
+    groups = await db.groups.find({"members.user_id": uid}, {"_id": 0}).to_list(None)
+    all_balances = await compute_currency_balances([g["group_id"] for g in groups])
+    friends = {}
+    for group in groups:
+        for member in group["members"]:
+            other = member["user_id"]
+            if other == uid:
                 continue
-            net = all_balances.get(g["group_id"], {})
-            simplified = simplify_debts(net)
-            for t in simplified:
-                if t["from_user"] == user["user_id"] and t["to_user"] == friend_id:
-                    balance -= t["amount"]
-                elif t["from_user"] == friend_id and t["to_user"] == user["user_id"]:
-                    balance += t["amount"]
-        friend_data["balance"] = round(balance, 2)
-        friends_list.append(friend_data)
+            friend = friends.setdefault(other, {"user_id": other, "name": member["name"], "email": member.get("email", ""), "shared_groups": [], "amounts": {}})
+            friend["shared_groups"].append(group["name"])
+        for currency, net in all_balances[group["group_id"]].items():
+            for debt in simplify_debts(net):
+                if debt["from_user"] == uid:
+                    other, sign = debt["to_user"], -1
+                elif debt["to_user"] == uid:
+                    other, sign = debt["from_user"], 1
+                else:
+                    continue
+                if other in friends:
+                    amounts = friends[other]["amounts"]
+                    amounts[currency] = amounts.get(currency, 0) + sign * ledger_cents(debt["amount"])
+    result = []
+    for friend in friends.values():
+        amounts = friend.pop("amounts")
+        friend["balances"] = [{"currency": c, "balance": n / 100} for c, n in sorted(amounts.items()) if n]
+        friend["balance"] = amounts.get(preferred, 0) / 100
+        friend["balance_currency"] = preferred
+        result.append(friend)
+    return result
 
-    return friends_list
 
 # ─── EXPENSE DETAIL/EDIT ─────────────────────────────────
 @api_router.get("/expenses/{expense_id}")
@@ -1765,77 +1697,45 @@ async def convert_currency(request: Request):
 
 # ─── EXPORT ENDPOINTS ─────────────────────────────────────
 @api_router.get("/groups/{group_id}/export")
-async def export_group_summary(group_id: str, request: Request, format: str = "json"):
-    """Export group summary as JSON (CSV/PDF would need additional libraries)"""
-    await require_group(group_id, await get_current_user(request))
-    
-    group = await db.groups.find_one({"group_id": group_id}, {"_id": 0})
-    if not group:
-        raise HTTPException(status_code=404, detail="Group not found")
-    
-    expenses = await db.expenses.find({"group_id": group_id}, {"_id": 0}).to_list(1000)
-    settlements = await db.settlements.find({"group_id": group_id}, {"_id": 0}).to_list(1000)
-    net = await compute_net_balances(group_id)
-    simplified = simplify_debts(net)
-    
-    member_map = {m["user_id"]: m["name"] for m in group["members"]}
-    
-    # Calculate totals by category
-    category_totals = {}
-    for exp in expenses:
-        cat = exp.get("category", "Other")
-        category_totals[cat] = category_totals.get(cat, 0) + exp["amount"]
-    
-    # Calculate who paid what
-    paid_by_member = {}
-    for exp in expenses:
-        payer = member_map.get(exp["paid_by"], "Unknown")
-        paid_by_member[payer] = paid_by_member.get(payer, 0) + exp["amount"]
-    
-    summary = {
-        "group_name": group["name"],
-        "export_date": datetime.now(timezone.utc).isoformat(),
-        "members": [m["name"] for m in group["members"]],
-        "total_expenses": len(expenses),
-        "total_amount": round(sum(e["amount"] for e in expenses), 2),
-        "total_settlements": len(settlements),
-        "category_breakdown": [{
-            "category": cat,
-            "total": round(total, 2)
-        } for cat, total in sorted(category_totals.items(), key=lambda x: -x[1])],
-        "paid_by_member": [{
-            "name": name,
-            "amount": round(amt, 2)
-        } for name, amt in paid_by_member.items()],
-        "current_balances": [{
-            "name": member_map.get(uid, "Unknown"),
-            "balance": round(bal, 2)
-        } for uid, bal in net.items()],
-        "settlements_needed": [{
-            "from": member_map.get(s["from_user"], "Unknown"),
-            "to": member_map.get(s["to_user"], "Unknown"),
-            "amount": round(s["amount"], 2)
-        } for s in simplified],
-        "expenses": [{
-            "date": exp["created_at"].isoformat() if hasattr(exp["created_at"], 'isoformat') else str(exp["created_at"]),
-            "description": exp["description"],
-            "amount": exp["amount"],
-            "currency": exp["currency"],
-            "category": exp.get("category", "Other"),
-            "paid_by": member_map.get(exp["paid_by"], "Unknown"),
-        } for exp in expenses]
-    }
-    
+async def export_group_summary(group_id: str, request: Request, format: str = "json", currency: Optional[str] = None):
+    import csv
+    import io
+    user = await get_current_user(request)
+    group = await require_group(group_id, user)
+    currencies = (await compute_currency_balances([group_id]))[group_id]
+    names = {m["user_id"]: m["name"] for m in group["members"]}
+    expenses = await db.expenses.find({"group_id": group_id}, {"_id": 0}).to_list(None)
+    settlements = await db.settlements.find({"group_id": group_id}, {"_id": 0}).to_list(None)
+    rows = [{"date": str(e["created_at"]), "description": e["description"], "amount": e["amount"], "currency": e.get("currency", "USD"), "category": e.get("category", "Others"), "paid_by": names.get(e["paid_by"], "Unknown")} for e in expenses]
     if format == "csv":
-        # Generate CSV string
-        csv_lines = ["Date,Description,Amount,Currency,Category,Paid By"]
-        for exp in summary["expenses"]:
-            csv_lines.append(f"{exp['date']},{exp['description']},{exp['amount']},{exp['currency']},{exp['category']},{exp['paid_by']}")
-        return Response(content="\n".join(csv_lines), media_type="text/csv")
-    
-    return summary
+        stream = io.StringIO()
+        fields = ["date", "description", "amount", "currency", "category", "paid_by"]
+        writer = csv.DictWriter(stream, fieldnames=fields)
+        writer.writeheader()
+        def safe_cell(value):
+            return "'" + value if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@")) else value
+        writer.writerows({k: safe_cell(v) for k, v in row.items()} for row in rows)
+        return Response(content=stream.getvalue(), media_type="text/csv")
+    if format != "json":
+        raise HTTPException(400, "Unsupported format")
+    breakdown = []
+    for code in sorted(set(currencies) | {row["currency"] for row in rows}):
+        subset = [row for row in rows if row["currency"] == code]
+        cats, paid = {}, {}
+        for row in subset:
+            n = ledger_cents(row["amount"])
+            cats[row["category"]] = cats.get(row["category"], 0) + n
+            paid[row["paid_by"]] = paid.get(row["paid_by"], 0) + n
+        net = currencies.get(code, {})
+        breakdown.append({"currency": code, "total_expenses": len(subset), "total_amount": sum(ledger_cents(row["amount"]) for row in subset) / 100,
+                          "category_breakdown": [{"category": name, "total": n / 100} for name, n in cats.items()],
+                          "paid_by_member": [{"name": name, "amount": n / 100} for name, n in paid.items()],
+                          "current_balances": [{"name": names.get(uid, "Unknown"), "balance": n} for uid, n in net.items()],
+                          "settlements_needed": [{"from": names.get(d["from_user"], "Unknown"), "to": names.get(d["to_user"], "Unknown"), "amount": d["amount"]} for d in simplify_debts(net)]})
+    preferred = currency or user.get("default_currency", "USD")
+    legacy = next((r for r in breakdown if r["currency"] == preferred), {"currency": preferred, "total_amount": 0, "category_breakdown": [], "paid_by_member": [], "current_balances": [], "settlements_needed": []})
+    return {**legacy, "group_name": group["name"], "export_date": datetime.now(timezone.utc).isoformat(), "members": list(names.values()), "total_expenses": len(expenses), "total_settlements": len(settlements), "by_currency": breakdown, "expenses": rows}
 
-app.include_router(api_router)
 
 @app.on_event("startup")
 async def startup():
