@@ -5,10 +5,14 @@ export interface User {
   phone_number?: string;
   picture?: string;
   default_currency?: string;
+  default_split?: string;
+  upi_id?: string;
+  notification_preferences?: {push_enabled?: boolean};
   is_placeholder?: boolean;
 }
 
 export interface GroupMember {
+  inactive?: boolean;
   user_id: string;
   email: string;
   name: string;
@@ -23,6 +27,8 @@ export interface Contact {
 }
 
 export interface Group {
+  archived?: boolean;
+  type?: string;
   kind?: 'friend' | 'group';
   group_id: string;
   name: string;
@@ -60,6 +66,8 @@ export interface Expense {
 }
 
 export interface Settlement {
+  voided_at?: string;
+  void_reason?: string;
   settlement_id: string;
   group_id: string;
   from_user: string;
