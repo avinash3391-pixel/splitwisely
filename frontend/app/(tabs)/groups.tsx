@@ -21,7 +21,7 @@ interface MemberToAdd {
 
 export default function GroupsScreen() {
   const router = useRouter();
-  const {user}=useAuth();
+  const {user,offline}=useAuth();
   const [groups, setGroups] = useState<Group[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -160,7 +160,7 @@ export default function GroupsScreen() {
                 </Text>
               </View>
               <View>
-                {(group.your_balances || []).length ? group.your_balances!.map(b => <Text key={b.currency} style={[styles.groupBalance, {color:b.balance > 0 ? Colors.success : Colors.danger}]}>{formatBalance(b.balance, b.currency)}</Text>) : <Text style={styles.groupBalance}>Settled</Text>}
+                {(group.your_balances || []).length ? group.your_balances!.map(b => <Text key={b.currency} style={[styles.groupBalance, {color:b.balance > 0 ? Colors.success : Colors.danger}]}>{formatBalance(b.balance, b.currency)}</Text>) : <Text style={styles.groupBalance}>{offline?'Balance unavailable':'Settled'}</Text>}
               </View>
             </TouchableOpacity>
           ))
