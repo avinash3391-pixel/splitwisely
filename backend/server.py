@@ -12,6 +12,8 @@ from pydantic import BaseModel, Field
 from typing import List, Optional, Dict
 from datetime import datetime, timezone, timedelta
 import bcrypt
+import hashlib
+from pymongo.errors import DuplicateKeyError
 import re
 from decimal import Decimal, InvalidOperation, ROUND_FLOOR
 
@@ -839,7 +841,9 @@ async def get_group(group_id: str, request: Request):
 @api_router.post("/groups/{group_id}/members")
 async def add_group_member(group_id: str, request: Request):
     user = await get_current_user(request)
-    await require_group(group_id, user)
+    authorized = await require_group(group_id, user)
+    if authorized.get("kind") == "friend":
+        raise HTTPException(400, "A private friendship cannot have more members")
     body = await request.json()
     identifier = body.get("identifier") or body.get("email", "")
     identifier = identifier.strip()
@@ -873,7 +877,9 @@ async def add_group_member(group_id: str, request: Request):
 
 @api_router.delete("/groups/{group_id}")
 async def delete_group(group_id: str, request: Request):
-    await require_group(group_id, await get_current_user(request), owner=True)
+    group = await require_group(group_id, await get_current_user(request), owner=True)
+    if group.get("kind") == "friend":
+        raise HTTPException(400, "Private friendship history cannot be deleted as a group")
     await db.groups.delete_one({"group_id": group_id})
     await db.expenses.delete_many({"group_id": group_id})
     await db.settlements.delete_many({"group_id": group_id})
@@ -1235,6 +1241,72 @@ async def get_spending_analytics(request: Request, days: int = 30, currency: Opt
 
 
 # ─── FRIENDS ROUTES ───────────────────────────────────────
+def friendship_key(a: str, b: str) -> str:
+    return hashlib.sha256(":".join(sorted([a, b])).encode()).hexdigest()
+
+def member_summary(user):
+    return {"user_id": user["user_id"], "name": user["name"], "email": user.get("email", ""), "phone_number": user.get("phone_number", "")}
+
+@api_router.get("/friends/requests")
+async def list_friend_requests(request: Request):
+    user = await get_current_user(request)
+    uid = user["user_id"]
+    rows = await db.friendships.find({"$or": [{"sender": uid}, {"recipient": uid}], "status": "pending"}, {"_id": 0}).sort("created_at", -1).to_list(None)
+    return [{"request_id": row["pair_key"], "direction": "incoming" if row["recipient"] == uid else "outgoing", "name": row["sender_name"] if row["recipient"] == uid else row["recipient_name"], "created_at": row["created_at"]} for row in rows]
+
+@api_router.post("/friends/requests")
+async def create_friend_request(request: Request):
+    user = await get_current_user(request)
+    body = await request.json()
+    identifier = str(body.get("identifier", "")).strip()
+    if not identifier or len(identifier) > 254:
+        raise HTTPException(400, "Enter a registered email or phone number")
+    query = {"phone_number": identifier} if identifier.startswith("+") else {"email": identifier.lower()}
+    other = await db.users.find_one({**query, "is_placeholder": {"$ne": True}}, {"_id": 0})
+    if not other or other["user_id"] == user["user_id"]:
+        raise HTTPException(400, "Cannot send request to this account; share a group invitation instead")
+    key = friendship_key(user["user_id"], other["user_id"])
+    row = {"pair_key": key, "sender": user["user_id"], "recipient": other["user_id"], "sender_name": user["name"], "recipient_name": other["name"], "status": "pending", "created_at": datetime.now(timezone.utc)}
+    try:
+        await db.friendships.insert_one(row)
+    except DuplicateKeyError:
+        current = await db.friendships.find_one({"pair_key": key})
+        if current and current["status"] == "accepted":
+            raise HTTPException(409, "Already friends")
+        raise HTTPException(409, "A request already exists for this friend")
+    return {"request_id": key, "status": "pending"}
+
+@api_router.post("/friends/requests/{request_id}/respond")
+async def respond_friend_request(request_id: str, request: Request):
+    user = await get_current_user(request)
+    body = await request.json()
+    action = body.get("action")
+    if action not in {"accept", "decline", "cancel"}:
+        raise HTTPException(400, "Invalid action")
+    if action in {"decline", "cancel"}:
+        field = "sender" if action == "cancel" else "recipient"
+        removed = await db.friendships.delete_one({"pair_key": request_id, field: user["user_id"], "status": "pending"})
+        if not removed.deleted_count:
+            raise HTTPException(404, "Friend request not found")
+        return {"status": action}
+    row = await db.friendships.find_one({"pair_key": request_id, "recipient": user["user_id"], "status": {"$in": ["pending", "accepted"]}}, {"_id": 0})
+    if not row:
+        raise HTTPException(404, "Friend request not found")
+    other = await db.users.find_one({"user_id": row["sender"]}, {"_id": 0})
+    if not other:
+        raise HTTPException(404, "Friend no longer exists")
+    group_id = "friend_" + request_id
+    # Update status first: accept is retryable if interrupted before the group upsert.
+    accepted = await db.friendships.update_one({"pair_key": request_id, "recipient": user["user_id"], "status": {"$in": ["pending", "accepted"]}}, {"$set": {"status": "accepted", "group_id": group_id}})
+    if not accepted.matched_count:
+        raise HTTPException(409, "Friend request was cancelled")
+    now = datetime.now(timezone.utc)
+    try:
+        await db.groups.update_one({"group_id": group_id}, {"$setOnInsert": {"group_id": group_id, "kind": "friend", "name": other["name"] + " & " + user["name"], "members": [member_summary(other), member_summary(user)], "created_by": other["user_id"], "created_at": now, "updated_at": now}}, upsert=True)
+    except DuplicateKeyError:
+        pass
+    return {"status": "accepted", "group_id": group_id}
+
 @api_router.get("/friends")
 async def get_friends(request: Request):
     user = await get_current_user(request)
@@ -1249,7 +1321,10 @@ async def get_friends(request: Request):
             if other == uid:
                 continue
             friend = friends.setdefault(other, {"user_id": other, "name": member["name"], "email": member.get("email", ""), "shared_groups": [], "amounts": {}})
-            friend["shared_groups"].append(group["name"])
+            if group.get("kind") == "friend":
+                friend["private_group_id"] = group["group_id"]
+            else:
+                friend["shared_groups"].append(group["name"])
         for currency, net in all_balances[group["group_id"]].items():
             for debt in simplify_debts(net):
                 if debt["from_user"] == uid:
@@ -1515,7 +1590,9 @@ async def search_expenses(request: Request, q: str = "", category: str = "", min
 @api_router.post("/groups/{group_id}/invite-link")
 async def create_invite_link(group_id: str, request: Request):
     user = await get_current_user(request)
-    await require_group(group_id, user)
+    authorized = await require_group(group_id, user)
+    if authorized.get("kind") == "friend":
+        raise HTTPException(400, "Private friendships cannot be shared")
     group = await db.groups.find_one({"group_id": group_id}, {"_id": 0})
     if not group:
         raise HTTPException(status_code=404, detail="Group not found")
@@ -1746,6 +1823,9 @@ async def startup():
     await db.users.create_index("phone_number")
     await db.user_sessions.create_index("session_token", unique=True)
     await db.groups.create_index("group_id", unique=True)
+    await db.friendships.create_index("pair_key", unique=True)
+    await db.friendships.create_index([("recipient", 1), ("status", 1)])
+    await db.friendships.create_index([("sender", 1), ("status", 1)])
     await db.groups.create_index("members.user_id")
     await db.expenses.create_index("expense_id", unique=True)
     await db.expenses.create_index("group_id")
