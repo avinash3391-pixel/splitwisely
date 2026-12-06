@@ -6,6 +6,7 @@ import {
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { useAuth } from '../src/context/AuthContext';
+import CurrencyPicker from '../src/components/CurrencyPicker';
 import { api } from '../src/utils/api';
 import { Colors, Spacing, BorderRadius, Shadows } from '../src/utils/colors';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -161,13 +162,9 @@ export default function RecurringExpenseScreen() {
                   onChangeText={setAmount}
                   keyboardType="decimal-pad"
                 />
-                <TouchableOpacity
-                  style={[styles.currencyBtn, { marginLeft: 8 }]}
-                  onPress={() => setCurrency(currency === 'USD' ? 'EUR' : currency === 'EUR' ? 'GBP' : currency === 'GBP' ? 'INR' : 'USD')}
-                >
-                  <Text style={styles.currencyBtnText}>{currency}</Text>
-                </TouchableOpacity>
+
               </View>
+              <CurrencyPicker value={currency} onChange={setCurrency}/>
 
               <Text style={styles.fieldLabel}>FIRST DUE DATE (optional)</Text>
               <TextInput style={styles.textInput} value={startDate} onChangeText={setStartDate} placeholder="YYYY-MM-DD · today if blank" placeholderTextColor={Colors.secondary} autoCapitalize="none"/>
