@@ -4,12 +4,11 @@ import { Colors, getAvatarColor, getInitials } from '../../src/utils/colors';
 import { useAuth } from '../../src/context/AuthContext';
 import { useEffect, useRef } from 'react';
 import { View, ActivityIndicator, StyleSheet, Text } from 'react-native';
-import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {useReducedMotion} from '../../src/components/Motion';
 
 export default function TabLayout() {
   const { user, loading } = useAuth();
-  const insets=useSafeAreaInsets();const reduced=useReducedMotion();
+  const reduced=useReducedMotion();
   const router = useRouter();
   const segments = useSegments();
   const navigationState = useRootNavigationState();
@@ -56,14 +55,13 @@ export default function TabLayout() {
           backgroundColor: Colors.surface,
           borderTopWidth: 1,
           borderTopColor: Colors.border,
-          height: 62+insets.bottom,
-          paddingTop: 8,
-          paddingBottom: Math.max(insets.bottom,8),
+          elevation: 0,
         },
         tabBarLabelStyle: {
           fontSize: 11,
           fontWeight: '600',
-          letterSpacing: 0.3,
+          letterSpacing: 0,
+          marginBottom: 2,
         },
       }}
     >
@@ -71,10 +69,8 @@ export default function TabLayout() {
         name="index"
         options={{
           title: 'Home',
-          tabBarIcon: ({ color, focused }) => (
-            <View style={[styles.iconContainer, focused && styles.iconContainerActive]}>
-              <Feather name="home" size={22} color={color} />
-            </View>
+          tabBarIcon: ({ color }) => (
+            <Feather name="home" size={22} color={color} />
           ),
         }}
       />
@@ -82,10 +78,8 @@ export default function TabLayout() {
         name="groups"
         options={{
           title: 'Groups',
-          tabBarIcon: ({ color, focused }) => (
-            <View style={[styles.iconContainer, focused && styles.iconContainerActive]}>
-              <Feather name="users" size={22} color={color} />
-            </View>
+          tabBarIcon: ({ color }) => (
+            <Feather name="users" size={22} color={color} />
           ),
         }}
       />
@@ -93,10 +87,8 @@ export default function TabLayout() {
         name="friends-tab"
         options={{
           title: 'Friends',
-          tabBarIcon: ({color, focused}) => (
-            <View style={[styles.iconContainer, focused && styles.iconContainerActive]}>
-              <Feather name="user-plus" size={22} color={color}/>
-            </View>
+          tabBarIcon: ({color}) => (
+            <Feather name="user-plus" size={22} color={color}/>
           ),
         }}
       />
@@ -104,10 +96,8 @@ export default function TabLayout() {
         name="activity"
         options={{
           title: 'Activity',
-          tabBarIcon: ({ color, focused }) => (
-            <View style={[styles.iconContainer, focused && styles.iconContainerActive]}>
-              <Feather name="bell" size={22} color={color} />
-            </View>
+          tabBarIcon: ({ color }) => (
+            <Feather name="bell" size={22} color={color} />
           ),
         }}
       />
@@ -132,17 +122,10 @@ export default function TabLayout() {
 
 const styles = StyleSheet.create({
   loading: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: Colors.background },
-  iconContainer: {
-    paddingVertical: 4,paddingHorizontal:12,
-    borderRadius: 16,
-  },
-  iconContainerActive: {
-    backgroundColor: Colors.primaryLight,
-  },
   avatarIcon: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
     justifyContent: 'center',
     alignItems: 'center',
   },
