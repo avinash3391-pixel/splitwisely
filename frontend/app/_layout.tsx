@@ -4,10 +4,8 @@ import {useReducedMotion} from '../src/components/Motion';
 import { Stack, useRouter } from 'expo-router';
 import { AuthProvider } from '../src/context/AuthContext';
 import { StatusBar } from 'expo-status-bar';
-import { Colors } from '../src/utils/colors';
-import { DefaultTheme, ThemeProvider } from '@react-navigation/native';
-
-const navigationTheme = { ...DefaultTheme, colors: { ...DefaultTheme.colors, background: Colors.background, card: Colors.surface, text: Colors.textPrimary, border: Colors.border, primary: Colors.primary } };
+import { AppearanceProvider, useAppearance } from '../src/context/AppearanceContext';
+import { DefaultTheme, DarkTheme, ThemeProvider } from '@react-navigation/native';
 import * as Notifications from 'expo-notifications';
 import * as Linking from 'expo-linking';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -34,7 +32,12 @@ if (Platform.OS === 'android') {
   });
 }
 
-export default function RootLayout() {
+export default function RootLayout(){return <AppearanceProvider><RootNavigation/></AppearanceProvider>;}
+
+function RootNavigation() {
+  const {Colors,dark}=useAppearance();
+  const base=dark?DarkTheme:DefaultTheme;
+  const navigationTheme={...base,colors:{...base.colors,background:Colors.background,card:Colors.surface,text:Colors.textPrimary,border:Colors.border,primary:Colors.primary}};
   const router = useRouter();
   const reduced=useReducedMotion();
 
@@ -81,8 +84,8 @@ export default function RootLayout() {
   return (
     <ThemeProvider value={navigationTheme}>
     <AuthProvider>
-      <StatusBar style="dark" />
-      <Stack screenOptions={{ headerShown: false, animation: reduced?'none':'default', gestureEnabled:true, statusBarStyle:'dark', contentStyle:{backgroundColor:Colors.background} }}>
+      <StatusBar style={dark?"light":"dark"} />
+      <Stack screenOptions={{ headerShown: false, animation: reduced?'none':'default', gestureEnabled:true, statusBarStyle:dark?'light':'dark', contentStyle:{backgroundColor:Colors.background} }}>
         <Stack.Screen name="index" />
         <Stack.Screen name="signup" />
         <Stack.Screen name="reset-password" />
