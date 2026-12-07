@@ -1,3 +1,4 @@
+import {useUiStyles, type Palette} from '../src/context/AppearanceContext';
 import React,{useState,useCallback} from 'react';
 import {View,Text,TextInput,TouchableOpacity,ScrollView,Alert,StyleSheet,Switch} from 'react-native';
 import {SafeAreaView} from 'react-native-safe-area-context';
@@ -8,6 +9,7 @@ import {Group} from '../src/types';
 import {Colors} from '../src/utils/colors';
 import {exportFile} from '../src/utils/exportFile';
 export default function GroupSettings(){
+  const {Colors,styles:st}=useUiStyles(makeStyles);
   const {groupId}=useLocalSearchParams<{groupId:string}>(),router=useRouter(),{user}=useAuth();
   const [group,setGroup]=useState<Group|null>(null),[name,setName]=useState(''),[type,setType]=useState('other'),[archived,setArchived]=useState(false),[invites,setInvites]=useState<any[]>([]),[busy,setBusy]=useState(false),[identifier,setIdentifier]=useState('');
   const base='/api/groups/'+groupId;
@@ -24,4 +26,4 @@ export default function GroupSettings(){
     <View style={st.card}><Text style={st.heading}>Export</Text>{link('Download CSV',()=>run(async()=>{const csv=await api.fetch(base+'/export?format=csv');await exportFile('splitwisely-group.csv',csv,'text/csv');}))}{link('Download JSON',()=>run(async()=>{const data=await api.get(base+'/export');await exportFile('splitwisely-group.json',JSON.stringify(data,null,2),'application/json');}))}</View></>}
   </ScrollView></SafeAreaView>;
 }
-const st=StyleSheet.create({page:{flex:1,backgroundColor:Colors.background},body:{padding:20,gap:12},title:{fontSize:26,fontWeight:'800',color:Colors.textPrimary},heading:{fontSize:16,fontWeight:'700',color:Colors.textPrimary},card:{padding:16,borderRadius:12,backgroundColor:Colors.surface,gap:8},input:{borderWidth:1,borderColor:Colors.border,borderRadius:8,padding:12,color:Colors.textPrimary}});
+const makeStyles=(Colors:Palette)=>StyleSheet.create({page:{flex:1,backgroundColor:Colors.background},body:{padding:20,gap:12},title:{fontSize:26,fontWeight:'800',color:Colors.textPrimary},heading:{fontSize:16,fontWeight:'700',color:Colors.textPrimary},card:{padding:16,borderRadius:12,backgroundColor:Colors.surface,gap:8},input:{borderWidth:1,borderColor:Colors.border,borderRadius:8,padding:12,color:Colors.textPrimary}});
