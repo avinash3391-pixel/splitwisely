@@ -1,3 +1,4 @@
+import {useUiStyles, type Palette} from '../src/context/AppearanceContext';
 import React,{useState} from 'react';
 import {View,Text,TextInput,TouchableOpacity,ActivityIndicator,StyleSheet,ScrollView,Alert} from 'react-native';
 import {SafeAreaView} from 'react-native-safe-area-context';
@@ -5,6 +6,7 @@ import {useRouter} from 'expo-router';
 import {api} from '../src/utils/api';
 import {Colors} from '../src/utils/colors';
 export default function ResetPassword(){
+  const {Colors,styles}=useUiStyles(makeStyles);
   const router=useRouter();
   const [email,setEmail]=useState(''),[challenge,setChallenge]=useState(''),[code,setCode]=useState(''),[password,setPassword]=useState(''),[confirm,setConfirm]=useState('');
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
@@ -29,7 +31,7 @@ export default function ResetPassword(){
     <TextInput accessibilityLabel="Confirm password" secureTextEntry value={confirm} onChangeText={setConfirm} placeholder="Confirm password" style={styles.input}/>
     <TouchableOpacity onPress={()=>{setChallenge('');setCode('');}}><Text style={styles.link}>Change email or resend code</Text></TouchableOpacity></>:null}
     {error?<Text accessibilityRole="alert" style={{color:Colors.danger}}>{error}</Text>:null}
-    <TouchableOpacity disabled={busy} onPress={submit} style={styles.button}>{busy?<ActivityIndicator color="#fff"/>:<Text style={styles.buttonText}>{challenge?'Reset password':'Send verification code'}</Text>}</TouchableOpacity>
+    <TouchableOpacity disabled={busy} onPress={submit} style={styles.button}>{busy?<ActivityIndicator color={Colors.textInverse}/>:<Text style={styles.buttonText}>{challenge?'Reset password':'Send verification code'}</Text>}</TouchableOpacity>
   </ScrollView></SafeAreaView>;
 }
-const styles=StyleSheet.create({page:{flex:1,backgroundColor:Colors.background},body:{padding:24,gap:16},title:{fontSize:28,fontWeight:'700',color:Colors.textPrimary},help:{fontSize:15,lineHeight:22,color:Colors.textSecondary},input:{padding:14,borderWidth:1,borderColor:Colors.border,borderRadius:12,backgroundColor:Colors.surface,color:Colors.textPrimary},button:{backgroundColor:Colors.primary,padding:16,borderRadius:12,alignItems:'center'},buttonText:{color:'#fff',fontWeight:'700'},link:{color:Colors.primaryDark,fontWeight:'700'}});
+const makeStyles=(Colors:Palette)=>StyleSheet.create({page:{flex:1,backgroundColor:Colors.background},body:{padding:24,gap:16},title:{fontSize:28,fontWeight:'700',color:Colors.textPrimary},help:{fontSize:15,lineHeight:22,color:Colors.textSecondary},input:{padding:14,borderWidth:1,borderColor:Colors.border,borderRadius:12,backgroundColor:Colors.surface,color:Colors.textPrimary},button:{backgroundColor:Colors.primary,padding:16,borderRadius:12,alignItems:'center'},buttonText:{color:Colors.textInverse,fontWeight:'700'},link:{color:Colors.primaryDark,fontWeight:'700'}});
