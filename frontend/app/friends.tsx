@@ -1,3 +1,4 @@
+import {useUiStyles, type Palette} from '../src/context/AppearanceContext';
 import React, { useState, useCallback } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, ScrollView,
@@ -21,6 +22,7 @@ interface Friend {
 }
 
 export default function FriendsScreen() {
+  const {Colors,styles}=useUiStyles(makeStyles);
   const { user } = useAuth();
   const router = useRouter();
   const [friends, setFriends] = useState<Friend[]>([]);
@@ -104,7 +106,7 @@ export default function FriendsScreen() {
           <Text style={{fontWeight:'700',fontSize:16,color:Colors.textPrimary}}>Add a friend</Text>
           <TextInput accessibilityLabel="Friend email or phone number" autoCapitalize="none" autoCorrect={false} value={identifier} onChangeText={setIdentifier} placeholder="Registered email or +91 phone" placeholderTextColor={Colors.secondary} style={{borderWidth:1,borderColor:Colors.border,borderRadius:8,padding:12,color:Colors.textPrimary}}/>
           <TouchableOpacity accessibilityRole="button" disabled={sending || !identifier.trim()} onPress={sendRequest} style={{padding:12,borderRadius:8,backgroundColor:Colors.primary,opacity:sending || !identifier.trim() ? 0.5 : 1}}>
-            <Text style={{color:'#fff',fontWeight:'700',textAlign:'center'}}>Send friend request</Text>
+            <Text style={{color:Colors.textInverse,fontWeight:'700',textAlign:'center'}}>Send friend request</Text>
           </TouchableOpacity>
           {requests.map(req => <View key={req.request_id} style={{borderTopWidth:1,borderColor:Colors.border,paddingTop:10,gap:8}}>
             <Text style={{color:Colors.textPrimary,fontWeight:'600'}}>{req.name} · {req.direction === 'incoming' ? 'Incoming request' : 'Request sent'}</Text>
@@ -160,10 +162,10 @@ export default function FriendsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles=(Colors:Palette)=>StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
   loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  scrollContent: { paddingHorizontal: Spacing.lg, paddingBottom: 100 },
+  scrollContent: { paddingHorizontal: 20, paddingBottom: 24 },
   header: { flexDirection: 'row', alignItems: 'center', paddingTop: Spacing.md, paddingBottom: Spacing.md },
   backBtn: { width: 44, height: 44, justifyContent: 'center' },
   title: { fontSize: 28, fontWeight: '800', color: Colors.textPrimary, letterSpacing: -1 },
@@ -174,7 +176,7 @@ const styles = StyleSheet.create({
   },
   summaryLabel: { fontSize: 13, color: Colors.textSecondary, marginBottom: 4 },
   summaryAmount: { fontSize: 22, fontWeight: '800', fontVariant: ['tabular-nums'] },
-  emptyState: { alignItems: 'center', paddingVertical: Spacing.xxl },
+  emptyState: { alignItems: 'center', paddingVertical: 24 },
   emptyText: { fontSize: 18, fontWeight: '600', color: Colors.textPrimary, marginTop: Spacing.md },
   emptySubtext: { fontSize: 14, color: Colors.textSecondary, marginTop: Spacing.xs, textAlign: 'center' },
   friendCard: {
