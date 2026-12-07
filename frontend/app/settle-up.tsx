@@ -1,3 +1,4 @@
+import {useUiStyles, type Palette} from '../src/context/AppearanceContext';
 import {MotionTouchable as TouchableOpacity} from '../src/components/Motion';
 import React, { useState, useEffect } from 'react';
 import {
@@ -15,6 +16,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Group } from '../src/types';
 
 export default function SettleUpScreen() {
+  const {Colors,styles}=useUiStyles(makeStyles);
   const { user } = useAuth();
   const router = useRouter();
   const params = useLocalSearchParams<{ groupId?: string; groupName?: string }>();
@@ -221,7 +223,7 @@ export default function SettleUpScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles=(Colors:Palette)=>StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
   header: {
     flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
@@ -230,13 +232,13 @@ const styles = StyleSheet.create({
   },
   headerTitle: { fontSize: 18, fontWeight: '700', color: Colors.textPrimary },
   saveText: { fontSize: 16, fontWeight: '700', color: Colors.success },
-  scrollContent: { paddingHorizontal: Spacing.lg, paddingBottom: 100 },
+  scrollContent: { paddingHorizontal: 20, paddingBottom: 24 },
   amountSection: { alignItems: 'center', paddingVertical: Spacing.xl },
   currencyLabel: { fontSize: 16, fontWeight: '600', color: Colors.textSecondary, marginBottom: Spacing.xs },
   amountInput: {
-    fontSize: 48, fontWeight: '800', color: Colors.textPrimary,
+    fontSize: 38, fontWeight: '800', color: Colors.textPrimary,
     textAlign: 'center', fontVariant: ['tabular-nums'],
-    minWidth: 200, letterSpacing: -1.5,
+    width:'100%', minWidth:0, letterSpacing: -1,
   },
   field: { marginBottom: Spacing.lg },
   fieldLabel: {
@@ -264,5 +266,5 @@ const styles = StyleSheet.create({
   },
   summaryAvatarText: { fontSize: 24, fontWeight: '700', color: Colors.textPrimary },
   summaryText: { fontSize: 16, fontWeight: '500', color: Colors.textSecondary },
-  summaryAmount: { fontSize: 32, fontWeight: '800', color: Colors.success, marginTop: Spacing.sm, fontVariant: ['tabular-nums'] },
+  summaryAmount: { fontSize: 28, fontWeight: '800', color: Colors.success, marginTop: Spacing.sm, fontVariant: ['tabular-nums'] },
 });
