@@ -27,6 +27,7 @@ export default function GroupsScreen() {
   const {user,offline}=useAuth();
   const [groups, setGroups] = useState<Group[]>([]);
   const [loading, setLoading] = useState(true);
+  const [query,setQuery]=useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
   const [showContactPicker, setShowContactPicker] = useState(false);
@@ -128,6 +129,7 @@ export default function GroupsScreen() {
         <TouchableOpacity accessibilityRole="button" onPress={() => router.push('/join' as any)} style={{padding: 12, marginBottom: 12, borderWidth: 1, borderColor: Colors.border, borderRadius: 12}}>
           <Text style={{color: Colors.primary, fontWeight: '600'}}>Join with invitation link or code</Text>
         </TouchableOpacity>
+        {!!groups.length&&<View style={{flexDirection:'row',alignItems:'center',gap:8,backgroundColor:Colors.surface,borderWidth:1,borderColor:Colors.border,borderRadius:12,paddingHorizontal:12,marginBottom:12}}><Feather name="search" size={18} color={Colors.secondary}/><TextInput accessibilityLabel="Search groups" placeholder="Search groups" placeholderTextColor={Colors.secondary} value={query} onChangeText={setQuery} style={{flex:1,minHeight:44,color:Colors.textPrimary}}/></View>}
         {groups.length === 0 ? (
           <View style={styles.emptyState}>
             <Feather name="users" size={48} color={Colors.border} />
@@ -143,7 +145,7 @@ export default function GroupsScreen() {
             </TouchableOpacity>
           </View>
         ) : (
-          groups.map((group) => (
+          groups.filter(group=>group.name.toLowerCase().includes(query.trim().toLowerCase())).map((group) => (
             <TouchableOpacity
               key={group.group_id}
               testID={`group-card-${group.group_id}`}
@@ -168,6 +170,7 @@ export default function GroupsScreen() {
             </TouchableOpacity>
           ))
         )}
+        {groups.length>0&&groups.every(group=>!group.name.toLowerCase().includes(query.trim().toLowerCase()))&&<Text style={{textAlign:'center',padding:20,color:Colors.textSecondary}}>No matching groups.</Text>}
       </ScrollView>
 
       {/* Create Group Modal */}
