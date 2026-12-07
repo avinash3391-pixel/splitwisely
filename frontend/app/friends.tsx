@@ -4,7 +4,7 @@ import {
   View, Text, TouchableOpacity, StyleSheet, ScrollView,
   ActivityIndicator, RefreshControl, TextInput, Alert
 } from 'react-native';
-import { useRouter, useFocusEffect } from 'expo-router';
+import { useRouter, useFocusEffect, useSegments } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { useAuth } from '../src/context/AuthContext';
 import { api } from '../src/utils/api';
@@ -23,6 +23,7 @@ interface Friend {
 
 export default function FriendsScreen() {
   const {Colors,styles}=useUiStyles(makeStyles);
+  const inTab=useSegments().includes('(tabs)' as never);
   const { user } = useAuth();
   const router = useRouter();
   const [friends, setFriends] = useState<Friend[]>([]);
@@ -79,7 +80,7 @@ export default function FriendsScreen() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={inTab?['top']:['top','bottom']}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
         </View>
@@ -96,9 +97,9 @@ export default function FriendsScreen() {
         }
       >
         <View style={styles.header}>
-          <TouchableOpacity testID="back-from-friends" onPress={() => router.back()} style={styles.backBtn}>
+          {!inTab&&<TouchableOpacity testID="back-from-friends" onPress={() => router.back()} style={styles.backBtn}>
             <Feather name="arrow-left" size={24} color={Colors.textPrimary} />
-          </TouchableOpacity>
+          </TouchableOpacity>}
           <Text style={styles.title}>Friends</Text>
         </View>
 
