@@ -1,3 +1,4 @@
+import {useUiStyles, type Palette} from '../../src/context/AppearanceContext';
 import { Tabs, useRootNavigationState, useRouter, useSegments } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { Colors, getAvatarColor, getInitials } from '../../src/utils/colors';
@@ -7,6 +8,7 @@ import { View, ActivityIndicator, StyleSheet, Text } from 'react-native';
 import {useReducedMotion} from '../../src/components/Motion';
 
 export default function TabLayout() {
+  const {Colors,styles}=useUiStyles(makeStyles);
   const { user, loading } = useAuth();
   const reduced=useReducedMotion();
   const router = useRouter();
@@ -120,7 +122,7 @@ export default function TabLayout() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles=(Colors:Palette)=>StyleSheet.create({
   loading: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: Colors.background },
   avatarIcon: {
     width: 24,
@@ -134,7 +136,7 @@ const styles = StyleSheet.create({
     borderColor: Colors.primary,
   },
   avatarText: {
-    color: Colors.textInverse,
+    color: '#10271F',
     fontSize: 11,
     fontWeight: '700',
   },
