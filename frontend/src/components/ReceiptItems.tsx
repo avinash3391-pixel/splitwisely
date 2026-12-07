@@ -1,3 +1,4 @@
+import {useUiStyles, type Palette} from '../context/AppearanceContext';
 import React from 'react';
 import {View,Text,TextInput,TouchableOpacity,StyleSheet} from 'react-native';
 import {Colors} from '../utils/colors';
@@ -18,6 +19,7 @@ export function allocateItems(items:ReceiptItem[],currency:string,members:GroupM
   return {amount:total/scale,splits:Object.entries(totals).map(([user_id,n])=>({user_id,amount:n/scale})),items:lines};
 }
 export default function ReceiptItems({items,setItems,members,currency}:{items:ReceiptItem[];setItems:(value:ReceiptItem[])=>void;members:GroupMember[];currency:string}){
+  const {Colors,styles:st}=useUiStyles(makeStyles);
   const update=(i:number,v:Partial<ReceiptItem>)=>setItems(items.map((row,j)=>i===j?{...row,...v}:row));
   return <View style={{gap:12}}>
     <Text style={st.help}>Assign each item to the people sharing it. Add tax or tip as an extra line; enter a negative discount line. The item total must match the bill.</Text>
@@ -30,4 +32,4 @@ export default function ReceiptItems({items,setItems,members,currency}:{items:Re
     <TouchableOpacity onPress={()=>setItems([...items,{name:'',amount:'',participants:members.map(m=>m.user_id)}])}><Text style={st.link}>+ Add item, tax, tip or discount</Text></TouchableOpacity>
   </View>;
 }
-const st=StyleSheet.create({card:{padding:12,gap:8,borderRadius:12,backgroundColor:Colors.surface,borderWidth:1,borderColor:Colors.border},input:{padding:10,borderWidth:1,borderColor:Colors.border,borderRadius:8,color:Colors.textPrimary},chip:{padding:8,borderRadius:10,borderWidth:1,borderColor:Colors.border},help:{color:Colors.textSecondary,lineHeight:21},link:{color:Colors.primaryDark,fontWeight:'700',paddingVertical:10}});
+const makeStyles=(Colors:Palette)=>StyleSheet.create({card:{padding:12,gap:8,borderRadius:12,backgroundColor:Colors.surface,borderWidth:1,borderColor:Colors.border},input:{padding:10,borderWidth:1,borderColor:Colors.border,borderRadius:8,color:Colors.textPrimary},chip:{padding:8,borderRadius:10,borderWidth:1,borderColor:Colors.border},help:{color:Colors.textSecondary,lineHeight:21},link:{color:Colors.primaryDark,fontWeight:'700',paddingVertical:10}});
