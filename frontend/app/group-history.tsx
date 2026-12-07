@@ -1,3 +1,4 @@
+import {useUiStyles, type Palette} from '../src/context/AppearanceContext';
 import React, { useCallback, useState } from 'react';
 import { View, Text, TouchableOpacity, ScrollView, StyleSheet, ActivityIndicator, Alert, RefreshControl } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -10,6 +11,7 @@ import { Group, Expense, Settlement } from '../src/types';
 
 type Deleted = Expense & {deleted_at: string};
 export default function GroupHistory() {
+  const {Colors,styles}=useUiStyles(makeStyles);
   const router = useRouter();
   const {user}=useAuth();
   const { groupId } = useLocalSearchParams<{groupId:string}>();
@@ -53,8 +55,8 @@ export default function GroupHistory() {
       <Text style={styles.heading}>Recently deleted expenses</Text>
       {!loading && !deleted.length && <Text style={styles.muted}>No deleted expenses.</Text>}
       {deleted.map(e=><View key={e.expense_id} style={styles.card}><Text style={styles.name}>{e.description}</Text><Text style={styles.amount}>{e.currency} {e.amount.toFixed(2)}</Text><Text style={styles.muted}>Deleted {new Date(e.deleted_at).toLocaleString()}</Text>
-        <TouchableOpacity disabled={!!busy} accessibilityRole="button" onPress={()=>restore(e.expense_id)} style={styles.button}>{busy===e.expense_id?<ActivityIndicator color="#fff"/>:<Text style={styles.buttonText}>Restore expense</Text>}</TouchableOpacity></View>)}
+        <TouchableOpacity disabled={!!busy} accessibilityRole="button" onPress={()=>restore(e.expense_id)} style={styles.button}>{busy===e.expense_id?<ActivityIndicator color={Colors.textInverse}/>:<Text style={styles.buttonText}>Restore expense</Text>}</TouchableOpacity></View>)}
     </ScrollView>
   </SafeAreaView>;
 }
-const styles=StyleSheet.create({page:{flex:1,backgroundColor:Colors.background},header:{padding:20,flexDirection:'row',gap:16,alignItems:'center'},title:{fontSize:22,fontWeight:'700',color:Colors.textPrimary},body:{padding:20,gap:12},heading:{fontSize:16,fontWeight:'700',color:Colors.textPrimary,marginTop:12},card:{padding:16,backgroundColor:Colors.surface,borderRadius:12,gap:6},name:{fontSize:16,fontWeight:'600',color:Colors.textPrimary},amount:{fontSize:18,fontWeight:'700',color:Colors.textPrimary},muted:{fontSize:13,color:Colors.textSecondary},button:{padding:12,borderRadius:8,backgroundColor:Colors.primary,alignItems:'center'},buttonText:{fontWeight:'700',color:'#fff'}});
+const makeStyles=(Colors:Palette)=>StyleSheet.create({page:{flex:1,backgroundColor:Colors.background},header:{padding:20,flexDirection:'row',gap:16,alignItems:'center'},title:{fontSize:22,fontWeight:'700',color:Colors.textPrimary},body:{padding:20,gap:12},heading:{fontSize:16,fontWeight:'700',color:Colors.textPrimary,marginTop:12},card:{padding:16,backgroundColor:Colors.surface,borderRadius:12,gap:6},name:{fontSize:16,fontWeight:'600',color:Colors.textPrimary},amount:{fontSize:18,fontWeight:'700',color:Colors.textPrimary},muted:{fontSize:13,color:Colors.textSecondary},button:{padding:12,borderRadius:8,backgroundColor:Colors.primary,alignItems:'center'},buttonText:{fontWeight:'700',color:Colors.textInverse}});
