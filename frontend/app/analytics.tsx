@@ -1,5 +1,5 @@
 import {useUiStyles, type Palette} from '../src/context/AppearanceContext';
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useRef } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, ScrollView,
   ActivityIndicator, RefreshControl
@@ -43,19 +43,24 @@ export default function AnalyticsScreen() {
   const [currency, setCurrency] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
+  const requestId=useRef(0);
+  const [selectedMonth,setSelectedMonth]=useState('');
 
   const fetchData = useCallback(async () => {
+    const id=++requestId.current;
     try {
       const result = await api.get(`/api/analytics/spending?days=${days}${currency ? '&currency=' + encodeURIComponent(currency) : ''}`);
+      if(id!==requestId.current)return;
       setData(result);
+      setSelectedMonth('');
       setError('');
     } catch (e) {
+      if(id!==requestId.current)return;
       setError('Could not load analytics. Pull down to retry.');
       setData(null);
       console.error('Analytics fetch error:', e);
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if(id===requestId.current){setLoading(false);setRefreshing(false);}
     }
   }, [days, currency]);
 
@@ -63,6 +68,7 @@ export default function AnalyticsScreen() {
     useCallback(() => {
       setLoading(true);
       fetchData();
+      return()=>{requestId.current++;};
     }, [fetchData])
   );
 
@@ -170,14 +176,15 @@ export default function AnalyticsScreen() {
               {data.by_month.map((month) => {
                 const height = Math.max(2, (month.amount / maxMonth) * 88);
                 return (
-                  <View key={month.month} style={styles.monthBarContainer}>
+                  <TouchableOpacity key={month.month} accessibilityRole="button" accessibilityLabel={`${formatMonth(month.month)} ${money(month.amount,code)}`} accessibilityState={{selected:selectedMonth===month.month}} onPress={()=>setSelectedMonth(month.month)} style={[styles.monthBarContainer,selectedMonth===month.month&&{backgroundColor:Colors.primaryLight,borderRadius:8}]}>
                     <Text style={styles.monthAmount}>{money(month.amount,code)}</Text>
                     <View style={[styles.monthBar, { height }]} />
-                    <Text style={styles.monthLabel}>{formatMonth(month.month)}</Text>
-                  </View>
+                    <Text style={styles.monthLabel}>{formatMonth(month.month)} {month.month.slice(2,4)}</Text>
+                  </TouchableOpacity>
                 );
               })}
             </ScrollView>}
+            {!!selectedMonth&&<Text style={{marginTop:8,color:Colors.textPrimary,fontWeight:'600'}}>{formatMonth(selectedMonth)} {selectedMonth.slice(0,4)} · {money(data.by_month.find(m=>m.month===selectedMonth)?.amount||0,code)}</Text>}
           </View>
         )}
 
