@@ -1,3 +1,4 @@
+import {useUiStyles, useAppearance, type Palette} from '../../src/context/AppearanceContext';
 import React, { useState } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, ScrollView,
@@ -20,6 +21,8 @@ const CURRENCIES = [
 ];
 
 export default function ProfileScreen() {
+  const {Colors,styles}=useUiStyles(makeStyles);
+  const {preference,setPreference}=useAppearance();
   const { user, logout, refreshUser } = useAuth();
   const router = useRouter();
   const [editing, setEditing] = useState(false);
@@ -94,6 +97,12 @@ export default function ProfileScreen() {
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       <ScrollView contentContainerStyle={styles.scrollContent}>
+        <View style={{padding:16,marginTop:12,marginBottom:16,gap:10,borderRadius:14,borderWidth:1,borderColor:Colors.border,backgroundColor:Colors.surface}}>
+          <Text style={{fontSize:15,fontWeight:'700',color:Colors.textPrimary}}>Appearance</Text>
+          <View style={{flexDirection:'row',gap:8}}>
+            {(['system','light','dark'] as const).map(v=><TouchableOpacity key={v} accessibilityRole="button" accessibilityState={{selected:preference===v}} onPress={()=>setPreference(v)} style={{flex:1,minHeight:44,justifyContent:'center',alignItems:'center',borderRadius:10,borderWidth:1,borderColor:preference===v?Colors.primary:Colors.border,backgroundColor:preference===v?Colors.primaryLight:Colors.surface}}><Text style={{color:Colors.textPrimary,fontWeight:'600',textTransform:'capitalize'}}>{v}</Text></TouchableOpacity>)}
+          </View>
+        </View>
         <Text style={styles.title}>Profile</Text>
 
         {/* Avatar */}
@@ -214,11 +223,11 @@ export default function ProfileScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles=(Colors:Palette)=>StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
-  scrollContent: { paddingHorizontal: Spacing.lg, paddingBottom: 100 },
+  scrollContent: { paddingHorizontal: 20, paddingBottom: 24 },
   title: {
-    fontSize: 32, fontWeight: '800', color: Colors.textPrimary,
+    fontSize: 28, fontWeight: '800', color: Colors.textPrimary,
     letterSpacing: -1, paddingTop: Spacing.md, paddingBottom: Spacing.lg,
   },
   avatarSection: { alignItems: 'center', marginBottom: Spacing.xl },
@@ -277,7 +286,7 @@ const styles = StyleSheet.create({
   },
   secondaryBtnText: { fontSize: 16, fontWeight: '600', color: Colors.textPrimary },
   primaryBtn: {
-    flex: 1, backgroundColor: Colors.primary, borderRadius: BorderRadius.pill,
+    flex: 1, backgroundColor: Colors.primary, borderRadius: BorderRadius.md,
     minHeight: 52, justifyContent: 'center', alignItems: 'center',
   },
   primaryBtnText: { color: Colors.textInverse, fontSize: 16, fontWeight: '600' },
