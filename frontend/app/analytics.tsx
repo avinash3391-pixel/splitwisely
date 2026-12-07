@@ -1,3 +1,4 @@
+import {useUiStyles, type Palette} from '../src/context/AppearanceContext';
 import React, { useState, useCallback } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, ScrollView,
@@ -34,6 +35,7 @@ interface SpendingData {
 }
 
 export default function AnalyticsScreen() {
+  const {Colors,styles}=useUiStyles(makeStyles);
   const router = useRouter();
   const [data, setData] = useState<SpendingData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -208,7 +210,7 @@ export default function AnalyticsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles=(Colors:Palette)=>StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
   loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   scrollContent: { paddingHorizontal: 20, paddingBottom: 24 },
@@ -275,7 +277,7 @@ const styles = StyleSheet.create({
   groupIconText: { fontSize: 16, fontWeight: '700', color: Colors.textPrimary },
   groupName: { flex: 1, fontSize: 15, fontWeight: '500', color: Colors.textPrimary },
   groupAmount: { fontSize: 15, fontWeight: '700', color: Colors.textPrimary, fontVariant: ['tabular-nums'] },
-  emptyState: { alignItems: 'center', paddingVertical: Spacing.xxl },
+  emptyState: { alignItems: 'center', paddingVertical: 24 },
   emptyText: { fontSize: 18, fontWeight: '600', color: Colors.textPrimary, marginTop: Spacing.md },
   emptySubtext: { fontSize: 14, color: Colors.textSecondary, marginTop: Spacing.xs },
 });
