@@ -1,3 +1,4 @@
+import {useUiStyles, type Palette} from '../../src/context/AppearanceContext';
 import React, { useState, useCallback } from 'react';
 import {
   View, Text, StyleSheet, ScrollView,
@@ -14,6 +15,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { UserBalance, Activity } from '../../src/types';
 
 export default function DashboardScreen() {
+  const {Colors,styles}=useUiStyles(makeStyles);
   const { user, offline } = useAuth();
   const router = useRouter();
   const [balance, setBalance] = useState<UserBalance | null>(null);
@@ -166,7 +168,7 @@ export default function DashboardScreen() {
             onPress={() => router.push('/settle-up')}
             activeOpacity={0.7}
           >
-            <View style={[styles.quickActionIcon, { backgroundColor: '#FFF0F0' }]}>
+            <View style={[styles.quickActionIcon, { backgroundColor: Colors.dangerLight }]}>
               <Feather name="check-circle" size={22} color={Colors.coral} />
             </View>
             <Text style={styles.quickActionText}>Settle Up</Text>
@@ -178,7 +180,7 @@ export default function DashboardScreen() {
             onPress={() => router.push('/analytics')}
             activeOpacity={0.7}
           >
-            <View style={[styles.quickActionIcon, { backgroundColor: '#F3E8FF' }]}>
+            <View style={[styles.quickActionIcon, { backgroundColor: Colors.surfaceSecondary }]}>
               <Feather name="pie-chart" size={22} color={Colors.purple} />
             </View>
             <Text style={styles.quickActionText}>Analytics</Text>
@@ -282,7 +284,7 @@ export default function DashboardScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles=(Colors:Palette)=>StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
   loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   scrollContent: { paddingHorizontal: 20, paddingBottom: 24 },
@@ -298,7 +300,7 @@ const styles = StyleSheet.create({
     ...Shadows.sm,
   },
   balanceCard: {
-    backgroundColor: Colors.primaryDark, borderRadius: 20,
+    backgroundColor: '#104B3D', borderRadius: 20,
     padding: 20, marginBottom: 16,
   },
   balanceLabel: {
@@ -306,14 +308,14 @@ const styles = StyleSheet.create({
     letterSpacing: 1, marginBottom: Spacing.sm,
   },
   balanceAmount: {
-    fontSize: 34, fontWeight: '800', letterSpacing: -1.5, color: Colors.textInverse,
+    fontSize: 34, fontWeight: '800', letterSpacing: -1.5, color: '#FFFFFF',
     fontVariant: ['tabular-nums'], marginBottom: Spacing.md,
   },
   balanceRow: { flexDirection: 'row', gap:12 },
   balanceItem: { flex:1,minWidth:0,flexDirection: 'row', alignItems: 'center', gap: 6 },
   balanceDot: { width: 10, height: 10, borderRadius: 5 },
   balanceItemLabel: { fontSize: 13, color: 'rgba(255,255,255,0.8)' },
-  balanceItemAmount: { fontSize: 16, fontWeight: '700', fontVariant: ['tabular-nums'], color: Colors.textInverse },
+  balanceItemAmount: { fontSize: 16, fontWeight: '700', fontVariant: ['tabular-nums'], color: '#FFFFFF' },
   quickActions: {
     flexDirection: 'row', justifyContent: 'space-between',
     marginBottom: 16, gap: 8,
@@ -353,7 +355,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center', alignItems: 'center',
     marginRight: Spacing.md,
   },
-  personAvatarText: { fontSize: 15, fontWeight: '700', color: Colors.textInverse },
+  personAvatarText: { fontSize: 15, fontWeight: '700', color: '#10271F' },
   personName: { flex: 1, fontSize: 16, fontWeight: '600', color: Colors.textPrimary },
   personAmount: { fontSize: 17, fontWeight: '700', fontVariant: ['tabular-nums'] },
   emptyState: { alignItems: 'center', padding:20,backgroundColor:Colors.surface,borderRadius:12,borderWidth:1,borderColor:Colors.border },
