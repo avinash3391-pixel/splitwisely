@@ -1,3 +1,4 @@
+import {useUiStyles, type Palette} from '../../src/context/AppearanceContext';
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, ScrollView,
@@ -38,6 +39,7 @@ interface ExpenseDetail {
 }
 
 export default function ExpenseDetailScreen() {
+  const {Colors,styles}=useUiStyles(makeStyles);
   const { id } = useLocalSearchParams<{ id: string }>();
   const { user } = useAuth();
   const router = useRouter();
@@ -361,7 +363,7 @@ export default function ExpenseDetailScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles=(Colors:Palette)=>StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
   loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   errorText: { fontSize: 16, color: Colors.textSecondary },
@@ -372,7 +374,7 @@ const styles = StyleSheet.create({
   },
   headerTitle: { fontSize: 18, fontWeight: '700', color: Colors.textPrimary },
   saveText: { fontSize: 16, fontWeight: '700', color: Colors.success },
-  scrollContent: { paddingHorizontal: Spacing.lg, paddingBottom: 100 },
+  scrollContent: { paddingHorizontal: 20, paddingBottom: 24 },
   topSection: { alignItems: 'center', paddingVertical: Spacing.xl },
   categoryIconLarge: {
     width: 64, height: 64, borderRadius: 32,
