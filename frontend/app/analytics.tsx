@@ -1,3 +1,4 @@
+import ScreenState from '../src/components/ScreenState';
 import {useUiStyles, type Palette} from '../src/context/AppearanceContext';
 import React, { useState, useCallback, useRef } from 'react';
 import {
@@ -131,7 +132,7 @@ export default function AnalyticsScreen() {
             {data.available_currencies.map(c => <TouchableOpacity key={c} accessibilityRole="button" accessibilityState={{selected:code===c}} onPress={() => setCurrency(c)} style={[styles.currencyChip, code === c && styles.periodChipActive]}><Text style={[styles.periodText, code === c && styles.periodTextActive]}>{c}</Text></TouchableOpacity>)}
           </ScrollView>
         </View>}
-        {!!error && <TouchableOpacity onPress={fetchData} style={styles.summaryCard}><Text style={{color:Colors.danger}}>{error}</Text><Text style={{color:Colors.primary,marginTop:8}}>Retry</Text></TouchableOpacity>}
+        {!!error && <ScreenState kind="error" title="Analytics unavailable" message={error} actionLabel="Retry" onAction={fetchData}/>}
         {/* Summary Card */}
         {data && <View style={styles.summaryCard}>
           <Text style={styles.summaryLabel}>YOUR TOTAL SHARE · {code}</Text>
@@ -206,11 +207,7 @@ export default function AnalyticsScreen() {
 
         {/* Empty State */}
         {data?.expense_count === 0 && (
-          <View style={styles.emptyState}>
-            <Feather name="bar-chart-2" size={48} color={Colors.border} />
-            <Text style={styles.emptyText}>No spending data yet</Text>
-            <Text style={styles.emptySubtext}>Add expenses to see your analytics</Text>
-          </View>
+          <ScreenState kind="empty" icon="bar-chart-2" title="No spending in this period" message="Choose a different period or add expenses."/>
         )}
       </ScrollView>
     </SafeAreaView>
