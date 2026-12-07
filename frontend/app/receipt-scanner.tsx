@@ -1,3 +1,4 @@
+import {useUiStyles, type Palette} from '../src/context/AppearanceContext';
 import React, { useState } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, ScrollView,
@@ -13,6 +14,7 @@ import { Colors, Spacing, BorderRadius, Shadows } from '../src/utils/colors';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 export default function ReceiptScannerScreen() {
+  const {Colors,styles}=useUiStyles(makeStyles);
   const router = useRouter();
   const { user } = useAuth();
   const [imageUri, setImageUri] = useState<string | null>(null);
@@ -208,7 +210,7 @@ export default function ReceiptScannerScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles=(Colors:Palette)=>StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
   header: {
     flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
@@ -216,7 +218,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1, borderBottomColor: Colors.border,
   },
   headerTitle: { fontSize: 18, fontWeight: '700', color: Colors.textPrimary },
-  scrollContent: { paddingHorizontal: Spacing.lg, paddingBottom: 100, paddingTop: Spacing.lg },
+  scrollContent: { paddingHorizontal: 20, paddingBottom: 24, paddingTop: Spacing.lg },
   imageContainer: { position: 'relative', borderRadius: BorderRadius.md, overflow: 'hidden', marginBottom: Spacing.lg },
   previewImage: { width: '100%', height: 300, backgroundColor: Colors.surfaceSecondary },
   removeImageBtn: {
@@ -238,7 +240,7 @@ const styles = StyleSheet.create({
   },
   actionBtnText: { fontSize: 15, fontWeight: '600', color: Colors.textPrimary },
   scanBtn: {
-    backgroundColor: Colors.primary, borderRadius: BorderRadius.pill,
+    backgroundColor: Colors.primary, borderRadius: BorderRadius.md,
     minHeight: 56, justifyContent: 'center', alignItems: 'center', marginBottom: Spacing.lg,
   },
   scanningRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm },
@@ -272,7 +274,7 @@ const styles = StyleSheet.create({
   },
   categoryBadgeText: { fontSize: 13, fontWeight: '600', color: Colors.success },
   useResultBtn: {
-    backgroundColor: Colors.primary, borderRadius: BorderRadius.pill,
+    backgroundColor: Colors.primary, borderRadius: BorderRadius.md,
     minHeight: 52, justifyContent: 'center', alignItems: 'center', marginTop: Spacing.lg,
   },
   useResultBtnText: { fontSize: 16, fontWeight: '600', color: Colors.textInverse },
