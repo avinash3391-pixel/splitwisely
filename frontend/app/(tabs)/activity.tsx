@@ -1,3 +1,4 @@
+import {useUiStyles, type Palette} from '../../src/context/AppearanceContext';
 import React, { useState, useCallback } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, ActivityIndicator, RefreshControl, TouchableOpacity
@@ -10,6 +11,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Activity } from '../../src/types';
 
 export default function ActivityScreen() {
+  const {Colors,styles}=useUiStyles(makeStyles);
   const router=useRouter();
   const [activities, setActivities] = useState<Activity[]>([]);
   const [loading, setLoading] = useState(true);
@@ -117,15 +119,15 @@ export default function ActivityScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles=(Colors:Palette)=>StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
   loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  scrollContent: { paddingHorizontal: Spacing.lg, paddingBottom: 100 },
+  scrollContent: { paddingHorizontal: 20, paddingBottom: 24 },
   title: {
-    fontSize: 32, fontWeight: '800', color: Colors.textPrimary,
+    fontSize: 28, fontWeight: '800', color: Colors.textPrimary,
     letterSpacing: -1, paddingTop: Spacing.md, paddingBottom: Spacing.lg,
   },
-  emptyState: { alignItems: 'center', paddingVertical: Spacing.xxl },
+  emptyState: { alignItems: 'center', paddingVertical: 24 },
   emptyText: { fontSize: 18, fontWeight: '600', color: Colors.textPrimary, marginTop: Spacing.md },
   emptySubtext: { fontSize: 14, color: Colors.textSecondary, marginTop: Spacing.xs },
   activityRow: {
