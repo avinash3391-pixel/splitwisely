@@ -1,7 +1,7 @@
 import React, { useState, useCallback } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, ScrollView,
-  ActivityIndicator, RefreshControl, Dimensions
+  ActivityIndicator, RefreshControl
 } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
@@ -9,8 +9,10 @@ import { api } from '../src/utils/api';
 import { Colors, Spacing, BorderRadius, Shadows } from '../src/utils/colors';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
-const BAR_MAX_WIDTH = SCREEN_WIDTH - 160;
+const money = (amount: number, code: string) => {
+  try { return new Intl.NumberFormat(code === 'INR' ? 'en-IN' : 'en-US', { style: 'currency', currency: code }).format(amount); }
+  catch { return `${code} ${amount.toFixed(2)}`; }
+};
 
 const CATEGORY_COLORS: Record<string, string> = {
   'Food & Drink': '#E07C4F', 'Groceries': '#4CAF50', 'Transportation': '#2196F3',
@@ -38,12 +40,16 @@ export default function AnalyticsScreen() {
   const [days, setDays] = useState(30);
   const [currency, setCurrency] = useState('');
   const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState('');
 
   const fetchData = useCallback(async () => {
     try {
       const result = await api.get(`/api/analytics/spending?days=${days}${currency ? '&currency=' + encodeURIComponent(currency) : ''}`);
       setData(result);
+      setError('');
     } catch (e) {
+      setError('Could not load analytics. Pull down to retry.');
+      setData(null);
       console.error('Analytics fetch error:', e);
     } finally {
       setLoading(false);
@@ -74,7 +80,9 @@ export default function AnalyticsScreen() {
     );
   }
 
-  const maxCategoryAmount = Math.max(...(data?.by_category?.map(c => c.amount) || [1]));
+  const code = data?.currency || currency || 'USD';
+  const total = data?.total_spent || 0;
+  const maxMonth = Math.max(1, ...(data?.by_month || []).map(m => m.amount));
 
   return (
     <SafeAreaView style={styles.container}>
@@ -109,24 +117,28 @@ export default function AnalyticsScreen() {
           ))}
         </View>
 
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{marginBottom: 12}}>
-          {(data?.available_currencies || []).map(c => <TouchableOpacity key={c} onPress={() => setCurrency(c)} style={[styles.periodChip, data?.currency === c && styles.periodChipActive]}><Text style={[styles.periodText, data?.currency === c && styles.periodTextActive]}>{c}</Text></TouchableOpacity>)}
-        </ScrollView>
+        {!!data?.available_currencies?.length && <View style={styles.currencyRow}>
+          <Text style={styles.currencyLabel}>Currency</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.currencyOptions}>
+            {data.available_currencies.map(c => <TouchableOpacity key={c} accessibilityRole="button" accessibilityState={{selected:code===c}} onPress={() => setCurrency(c)} style={[styles.currencyChip, code === c && styles.periodChipActive]}><Text style={[styles.periodText, code === c && styles.periodTextActive]}>{c}</Text></TouchableOpacity>)}
+          </ScrollView>
+        </View>}
+        {!!error && <TouchableOpacity onPress={fetchData} style={styles.summaryCard}><Text style={{color:Colors.danger}}>{error}</Text><Text style={{color:Colors.primary,marginTop:8}}>Retry</Text></TouchableOpacity>}
         {/* Summary Card */}
-        <View style={styles.summaryCard}>
-          <Text style={styles.summaryLabel}>TOTAL YOUR SHARE</Text>
-          <Text style={styles.summaryAmount}>{data?.currency || ''} {data?.total_spent?.toFixed(2) || '0.00'}</Text>
+        {data && <View style={styles.summaryCard}>
+          <Text style={styles.summaryLabel}>YOUR TOTAL SHARE · {code}</Text>
+          <Text style={styles.summaryAmount} adjustsFontSizeToFit numberOfLines={1}>{money(total,code)}</Text>
           <View style={styles.summaryRow}>
             <View style={styles.summaryItem}>
               <Feather name="file-text" size={16} color={Colors.secondary} />
-              <Text style={styles.summaryItemText}>{data?.expense_count || 0} expenses</Text>
+              <Text style={styles.summaryItemText}>{data.expense_count} {data.expense_count === 1 ? 'expense' : 'expenses'}</Text>
             </View>
             <View style={styles.summaryItem}>
               <Feather name="tag" size={16} color={Colors.secondary} />
               <Text style={styles.summaryItemText}>Top: {data?.top_category || 'N/A'}</Text>
             </View>
           </View>
-        </View>
+        </View>}
 
         {/* Category Breakdown */}
         {data?.by_category && data.by_category.length > 0 && (
@@ -137,19 +149,12 @@ export default function AnalyticsScreen() {
                 <View style={styles.categoryInfo}>
                   <View style={[styles.categoryDot, { backgroundColor: CATEGORY_COLORS[cat.category] || '#9E9E9E' }]} />
                   <Text style={styles.categoryName}>{cat.category}</Text>
+                  <Text style={styles.categoryAmount}>{money(cat.amount,code)}</Text>
                 </View>
                 <View style={styles.categoryBarContainer}>
-                  <View
-                    style={[
-                      styles.categoryBar,
-                      {
-                        width: Math.max(4, (cat.amount / maxCategoryAmount) * BAR_MAX_WIDTH * 0.6),
-                        backgroundColor: CATEGORY_COLORS[cat.category] || '#9E9E9E',
-                      }
-                    ]}
-                  />
+                  <View style={[styles.categoryBar,{width:`${total>0?Math.min(100,Math.max(0,cat.amount/total*100)):0}%`,backgroundColor:CATEGORY_COLORS[cat.category] || '#9E9E9E'}]} />
                 </View>
-                <Text style={styles.categoryAmount}>{data?.currency} {cat.amount.toFixed(2)}</Text>
+                <Text style={styles.categoryPercent}>{total>0?Math.round(cat.amount/total*100):0}% of your share</Text>
               </View>
             ))}
           </View>
@@ -159,19 +164,18 @@ export default function AnalyticsScreen() {
         {data?.by_month && data.by_month.length > 0 && (
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>MONTHLY TREND</Text>
-            <View style={styles.monthChart}>
+            {data.by_month.length === 1 ? <View style={styles.singleMonth}><Feather name="calendar" size={22} color={Colors.primary}/><Text style={styles.groupName}>{formatMonth(data.by_month[0].month)} {data.by_month[0].month.slice(0,4)}</Text><Text style={styles.groupAmount}>{money(data.by_month[0].amount,code)}</Text></View> : <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.monthChart}>
               {data.by_month.map((month) => {
-                const maxMonth = Math.max(...data.by_month.map(m => m.amount));
-                const height = Math.max(8, (month.amount / maxMonth) * 120);
+                const height = Math.max(2, (month.amount / maxMonth) * 88);
                 return (
                   <View key={month.month} style={styles.monthBarContainer}>
-                    <Text style={styles.monthAmount}>{data?.currency} {month.amount.toFixed(0)}</Text>
+                    <Text style={styles.monthAmount}>{money(month.amount,code)}</Text>
                     <View style={[styles.monthBar, { height }]} />
                     <Text style={styles.monthLabel}>{formatMonth(month.month)}</Text>
                   </View>
                 );
               })}
-            </View>
+            </ScrollView>}
           </View>
         )}
 
@@ -185,14 +189,14 @@ export default function AnalyticsScreen() {
                   <Text style={styles.groupIconText}>{group.group.charAt(0).toUpperCase()}</Text>
                 </View>
                 <Text style={styles.groupName}>{group.group}</Text>
-                <Text style={styles.groupAmount}>{data?.currency} {group.amount.toFixed(2)}</Text>
+                <Text style={styles.groupAmount}>{money(group.amount,code)}</Text>
               </View>
             ))}
           </View>
         )}
 
         {/* Empty State */}
-        {(!data || data.expense_count === 0) && (
+        {data?.expense_count === 0 && (
           <View style={styles.emptyState}>
             <Feather name="bar-chart-2" size={48} color={Colors.border} />
             <Text style={styles.emptyText}>No spending data yet</Text>
@@ -207,13 +211,17 @@ export default function AnalyticsScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
   loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  scrollContent: { paddingHorizontal: Spacing.lg, paddingBottom: 100 },
+  scrollContent: { paddingHorizontal: 20, paddingBottom: 24 },
   header: { flexDirection: 'row', alignItems: 'center', paddingTop: Spacing.md, paddingBottom: Spacing.md },
   backBtn: { width: 44, height: 44, justifyContent: 'center' },
   title: { fontSize: 28, fontWeight: '800', color: Colors.textPrimary, letterSpacing: -1 },
-  periodRow: { flexDirection: 'row', gap: Spacing.sm, marginBottom: Spacing.lg },
+  periodRow: { flexDirection: 'row', gap: Spacing.sm, marginBottom: 12 },
+  currencyRow: {flexDirection:'row',alignItems:'center',gap:12,marginBottom:16},
+  currencyLabel: {fontSize:13,fontWeight:'600',color:Colors.textSecondary},
+  currencyOptions:{gap:8,paddingVertical:2,paddingRight:4},
+  currencyChip:{minWidth:64,minHeight:44,paddingHorizontal:14,justifyContent:'center',alignItems:'center',borderRadius:10,borderWidth:1,borderColor:Colors.border,backgroundColor:Colors.surface},
   periodChip: {
-    flex: 1, paddingVertical: Spacing.sm, alignItems: 'center',
+    flex: 1, minHeight:44, justifyContent:'center', paddingVertical: Spacing.sm, alignItems: 'center',
     borderRadius: BorderRadius.sm, backgroundColor: Colors.surface,
     borderWidth: 1, borderColor: Colors.border,
   },
@@ -226,33 +234,32 @@ const styles = StyleSheet.create({
   },
   summaryLabel: { fontSize: 12, fontWeight: '600', color: Colors.textSecondary, letterSpacing: 1 },
   summaryAmount: {
-    fontSize: 40, fontWeight: '800', color: Colors.textPrimary,
+    fontSize: 34, fontWeight: '800', color: Colors.textPrimary,
     letterSpacing: -1.5, fontVariant: ['tabular-nums'], marginVertical: Spacing.sm,
   },
-  summaryRow: { flexDirection: 'row', gap: Spacing.lg },
+  summaryRow: { flexDirection: 'row', flexWrap:'wrap', gap:12 },
   summaryItem: { flexDirection: 'row', alignItems: 'center', gap: Spacing.xs },
   summaryItemText: { fontSize: 14, color: Colors.textSecondary },
-  section: { marginBottom: Spacing.xl },
+  section: { marginBottom: 24 },
   sectionTitle: {
     fontSize: 12, fontWeight: '600', color: Colors.textSecondary,
     letterSpacing: 1, marginBottom: Spacing.md,
   },
-  categoryRow: {
-    flexDirection: 'row', alignItems: 'center',
-    paddingVertical: Spacing.sm, minHeight: 40,
-  },
-  categoryInfo: { flexDirection: 'row', alignItems: 'center', width: 120 },
-  categoryDot: { width: 10, height: 10, borderRadius: 5, marginRight: Spacing.sm },
-  categoryName: { fontSize: 14, fontWeight: '500', color: Colors.textPrimary },
-  categoryBarContainer: { flex: 1, marginRight: Spacing.sm },
-  categoryBar: { height: 20, borderRadius: 4 },
-  categoryAmount: { fontSize: 14, fontWeight: '700', color: Colors.textPrimary, fontVariant: ['tabular-nums'], width: 70, textAlign: 'right' },
+  categoryRow: {padding:14,marginBottom:8,borderRadius:12,backgroundColor:Colors.surface,borderWidth:1,borderColor:Colors.border,gap:8},
+  categoryInfo:{flexDirection:'row',alignItems:'center',gap:8},
+  categoryDot:{width:9,height:9,borderRadius:5},
+  categoryName:{flex:1,fontSize:14,fontWeight:'600',color:Colors.textPrimary},
+  categoryBarContainer:{height:8,borderRadius:4,backgroundColor:Colors.surfaceSecondary,overflow:'hidden'},
+  categoryBar:{height:8,borderRadius:4},
+  categoryAmount:{fontSize:14,fontWeight:'700',color:Colors.textPrimary,fontVariant:['tabular-nums']},
+  categoryPercent:{fontSize:12,color:Colors.textSecondary},
+  singleMonth:{flexDirection:'row',alignItems:'center',gap:12,padding:16,backgroundColor:Colors.surface,borderRadius:12,borderWidth:1,borderColor:Colors.border},
   monthChart: {
     flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-around',
-    height: 180, backgroundColor: Colors.surface, borderRadius: BorderRadius.md,
-    padding: Spacing.md, ...Shadows.sm,
+    minHeight: 144, backgroundColor: Colors.surface, borderRadius: BorderRadius.md,
+    padding: Spacing.md, gap:8,
   },
-  monthBarContainer: { alignItems: 'center', flex: 1 },
+  monthBarContainer: { alignItems: 'center', minWidth:88, paddingHorizontal:8 },
   monthAmount: { fontSize: 11, fontWeight: '600', color: Colors.textSecondary, marginBottom: 4 },
   monthBar: { width: 24, backgroundColor: Colors.primary, borderRadius: 4 },
   monthLabel: { fontSize: 12, fontWeight: '600', color: Colors.textSecondary, marginTop: 4 },
