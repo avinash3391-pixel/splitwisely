@@ -1,3 +1,4 @@
+import {useUiStyles, type Palette} from '../src/context/AppearanceContext';
 import {MotionTouchable as TouchableOpacity} from '../src/components/Motion';
 import React, { useState, useEffect } from 'react';
 import {
@@ -29,6 +30,7 @@ const SPLIT_TYPES = [
 ];
 
 export default function AddExpenseScreen() {
+  const {Colors,styles}=useUiStyles(makeStyles);
   const { user } = useAuth();
   const router = useRouter();
   const params = useLocalSearchParams<{ groupId?: string; groupName?: string; prefillAmount?: string; prefillDescription?: string; prefillCategory?: string; prefillCurrency?: string; editId?: string }>();
@@ -388,7 +390,7 @@ export default function AddExpenseScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles=(Colors:Palette)=>StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
   header: {
     flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
@@ -397,13 +399,13 @@ const styles = StyleSheet.create({
   },
   headerTitle: { fontSize: 18, fontWeight: '700', color: Colors.textPrimary },
   saveText: { fontSize: 16, fontWeight: '700', color: Colors.success },
-  scrollContent: { paddingHorizontal: Spacing.lg, paddingBottom: 100 },
+  scrollContent: { paddingHorizontal: 20, paddingBottom: 24 },
   amountSection: { alignItems: 'center', paddingVertical: Spacing.xl },
   currencyLabel: { fontSize: 16, fontWeight: '600', color: Colors.textSecondary, marginBottom: Spacing.xs },
   amountInput: {
-    fontSize: 48, fontWeight: '800', color: Colors.textPrimary,
+    fontSize: 38, fontWeight: '800', color: Colors.textPrimary,
     textAlign: 'center', fontVariant: ['tabular-nums'],
-    minWidth: 200, letterSpacing: -1.5,
+    width:'100%', minWidth:0, letterSpacing: -1,
   },
   field: { marginBottom: Spacing.lg },
   fieldLabel: {
@@ -426,9 +428,9 @@ const styles = StyleSheet.create({
   chipActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },
   chipText: { fontSize: 14, fontWeight: '600', color: Colors.textPrimary },
   chipTextActive: { color: Colors.textInverse },
-  splitRow: { flexDirection: 'row', gap: Spacing.sm },
+  splitRow: { flexDirection: 'row', flexWrap:'wrap', gap: Spacing.sm },
   splitChip: {
-    flex: 1, paddingVertical: Spacing.sm, alignItems: 'center',
+    flexGrow:1,flexBasis:'44%',minHeight:44,justifyContent:'center',paddingVertical: Spacing.sm, alignItems: 'center',
     borderRadius: BorderRadius.sm, backgroundColor: Colors.surface,
     borderWidth: 1, borderColor: Colors.border,
   },
@@ -443,7 +445,7 @@ const styles = StyleSheet.create({
   splitInput: {
     width: 100, backgroundColor: Colors.surface, borderRadius: BorderRadius.sm,
     borderWidth: 1, borderColor: Colors.border, paddingHorizontal: Spacing.sm,
-    paddingVertical: Spacing.xs, fontSize: 16, color: Colors.textPrimary,
+    minHeight:44,paddingVertical: Spacing.xs, fontSize: 16, color: Colors.textPrimary,
     textAlign: 'right', fontVariant: ['tabular-nums'],
   },
   categoryGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm, marginTop: Spacing.sm },
