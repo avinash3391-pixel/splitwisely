@@ -1,6 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {AccessibilityInfo,Animated,Platform,TouchableOpacity,StyleSheet,ViewStyle,StyleProp,TouchableOpacityProps} from 'react-native';
 import * as Haptics from 'expo-haptics';
+import {useAppearance} from '../context/AppearanceContext';
 
 export function useReducedMotion(){
   const [reduced,setReduced]=useState(true);
@@ -33,9 +34,10 @@ export function Reveal({children,style,delay=0}:{children:React.ReactNode;style?
   return <Animated.View style={[style,{opacity:value,transform:[{translateY:value.interpolate({inputRange:[0,1],outputRange:[8,0]})}]}]}>{children}</Animated.View>;
 }
 export function Skeleton({style}:{style?:StyleProp<ViewStyle>}){
+  const {Colors}=useAppearance();
   const reduced=useReducedMotion();
   const value=useRef(new Animated.Value(1)).current;
   useEffect(()=>{if(reduced){value.setValue(1);return;}const animation=Animated.loop(Animated.sequence([Animated.timing(value,{toValue:.5,duration:650,useNativeDriver:Platform.OS!=='web'}),Animated.timing(value,{toValue:1,duration:650,useNativeDriver:Platform.OS!=='web'})]));animation.start();return()=>{animation.stop();value.setValue(1);};},[reduced]);
-  return <Animated.View accessible={false} importantForAccessibility="no" style={[styles.skeleton,style,{opacity:value}]}/>;
+  return <Animated.View accessible={false} importantForAccessibility="no" style={[styles.skeleton,{backgroundColor:Colors.surfaceSecondary},style,{opacity:value}]}/>;
 }
 const styles=StyleSheet.create({skeleton:{backgroundColor:'#E2EAE6',borderRadius:14}});
