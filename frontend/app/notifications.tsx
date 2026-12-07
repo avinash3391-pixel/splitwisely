@@ -1,3 +1,4 @@
+import {useUiStyles, type Palette} from '../src/context/AppearanceContext';
 import React,{useState,useCallback} from 'react';
 import {View,Text,TouchableOpacity,ScrollView,StyleSheet,RefreshControl} from 'react-native';
 import {SafeAreaView} from 'react-native-safe-area-context';
@@ -7,6 +8,7 @@ import {api} from '../src/utils/api';
 import {Colors} from '../src/utils/colors';
 type Notice={notification_id:string;title:string;message:string;created_at:string;read_at:string|null;action_url:string};
 export default function NotificationsScreen(){
+  const {Colors,styles}=useUiStyles(makeStyles);
   const router=useRouter();
   const [rows,setRows]=useState<Notice[]>([]),[loading,setLoading]=useState(true),[error,setError]=useState('');
   const load=useCallback(async()=>{setLoading(true);setError('');try{setRows(await api.get('/api/notifications'));}catch{setError('Unable to load notifications. Pull to retry.');}finally{setLoading(false);}},[]);
@@ -27,4 +29,4 @@ export default function NotificationsScreen(){
     </ScrollView>
   </SafeAreaView>;
 }
-const styles=StyleSheet.create({page:{flex:1,backgroundColor:Colors.background},header:{flexDirection:'row',alignItems:'center',gap:12,padding:20},title:{flex:1,fontSize:22,fontWeight:'700',color:Colors.textPrimary},link:{color:Colors.primaryDark,fontWeight:'700'},body:{padding:20,gap:12},card:{padding:16,borderRadius:12,backgroundColor:Colors.surface,gap:6},name:{fontSize:16,fontWeight:'700',color:Colors.textPrimary},message:{fontSize:15,color:Colors.textPrimary},muted:{fontSize:13,color:Colors.textSecondary}});
+const makeStyles=(Colors:Palette)=>StyleSheet.create({page:{flex:1,backgroundColor:Colors.background},header:{flexDirection:'row',alignItems:'center',gap:12,padding:20},title:{flex:1,fontSize:22,fontWeight:'700',color:Colors.textPrimary},link:{color:Colors.primaryDark,fontWeight:'700'},body:{padding:20,gap:12},card:{padding:16,borderRadius:12,backgroundColor:Colors.surface,gap:6},name:{fontSize:16,fontWeight:'700',color:Colors.textPrimary},message:{fontSize:15,color:Colors.textPrimary},muted:{fontSize:13,color:Colors.textSecondary}});
