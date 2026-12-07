@@ -1,3 +1,4 @@
+import {useUiStyles, type Palette} from '../src/context/AppearanceContext';
 import React, { useState, useCallback } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, ScrollView,
@@ -28,6 +29,7 @@ interface SearchExpense {
 }
 
 export default function SearchScreen() {
+  const {Colors,styles}=useUiStyles(makeStyles);
   const router = useRouter();
   const { user } = useAuth();
   const [query, setQuery] = useState('');
@@ -173,7 +175,7 @@ export default function SearchScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles=(Colors:Palette)=>StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
   header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: Spacing.lg, paddingTop: Spacing.md },
   backBtn: { width: 44, height: 44, justifyContent: 'center' },
@@ -197,12 +199,12 @@ const styles = StyleSheet.create({
   filterChipTextActive: { color: Colors.textInverse },
   searchBtn: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: Spacing.sm,
-    backgroundColor: Colors.primary, borderRadius: BorderRadius.pill,
+    backgroundColor: Colors.primary, borderRadius: BorderRadius.md,
     minHeight: 48, marginTop: Spacing.md,
   },
   searchBtnText: { fontSize: 15, fontWeight: '600', color: Colors.textInverse },
-  resultsContent: { paddingHorizontal: Spacing.lg, paddingTop: Spacing.md, paddingBottom: 100 },
-  centerState: { alignItems: 'center', paddingVertical: Spacing.xxl },
+  resultsContent: { paddingHorizontal: Spacing.lg, paddingTop: Spacing.md, paddingBottom: 24 },
+  centerState: { alignItems: 'center', paddingVertical: 24 },
   emptyText: { fontSize: 17, fontWeight: '600', color: Colors.textPrimary, marginTop: Spacing.md },
   emptySubtext: { fontSize: 14, color: Colors.textSecondary, marginTop: Spacing.xs },
   resultCount: {
