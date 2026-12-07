@@ -1,3 +1,4 @@
+import {useUiStyles, type Palette} from '../src/context/AppearanceContext';
 import React, { useState } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet,
@@ -12,6 +13,7 @@ import { Colors, Spacing, BorderRadius } from '../src/utils/colors';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 export default function SignupScreen() {
+  const {Colors,styles}=useUiStyles(makeStyles);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -132,13 +134,13 @@ export default function SignupScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles=(Colors:Palette)=>StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
   flex: { flex: 1 },
   scrollContent: { flexGrow: 1, paddingHorizontal: Spacing.lg, paddingTop: Spacing.md },
   backBtn: { width: 44, height: 44, justifyContent: 'center' },
-  header: { marginTop: Spacing.xl, marginBottom: Spacing.xxl },
-  title: { fontSize: 36, fontWeight: '800', color: Colors.textPrimary, letterSpacing: -1.5 },
+  header: { marginTop: Spacing.xl, marginBottom: 24 },
+  title: { fontSize: 30, fontWeight: '800', color: Colors.textPrimary, letterSpacing: -1.5 },
   subtitle: { fontSize: 16, color: Colors.textSecondary, marginTop: Spacing.xs },
   form: { gap: Spacing.md },
   inputContainer: {
@@ -150,7 +152,7 @@ const styles = StyleSheet.create({
   inputIcon: { marginRight: Spacing.sm },
   input: { flex: 1, fontSize: 16, color: Colors.textPrimary, paddingVertical: Spacing.md },
   primaryBtn: {
-    backgroundColor: Colors.primary, borderRadius: BorderRadius.pill,
+    backgroundColor: Colors.primary, borderRadius: BorderRadius.md,
     minHeight: 56, justifyContent: 'center', alignItems: 'center',
     marginTop: Spacing.sm,
   },
