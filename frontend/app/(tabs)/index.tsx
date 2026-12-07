@@ -1,14 +1,15 @@
 import React, { useState, useCallback } from 'react';
 import {
   View, Text, StyleSheet, ScrollView,
-  ActivityIndicator, RefreshControl
+  RefreshControl
 } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
 import {MotionTouchable as TouchableOpacity,Reveal,Skeleton} from '../../src/components/Motion';
 import { Feather } from '@expo/vector-icons';
 import { useAuth } from '../../src/context/AuthContext';
 import { api } from '../../src/utils/api';
-import { Colors, Spacing, BorderRadius, Shadows, getAvatarColor, getInitials, getCurrencySymbol } from '../../src/utils/colors';
+import { pendingExpenses } from '../../src/utils/offline';
+import { Colors, Spacing, BorderRadius, Shadows, getAvatarColor, getInitials } from '../../src/utils/colors';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { UserBalance, Activity } from '../../src/types';
 
@@ -20,22 +21,27 @@ export default function DashboardScreen() {
   const [activities, setActivities] = useState<Activity[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [pendingCount,setPendingCount]=useState<number|null>(null);
+  const [fetchError,setFetchError]=useState(false);
 
   const fetchData = useCallback(async () => {
+    if(user?.user_id) void pendingExpenses(user.user_id).then(rows=>setPendingCount(rows.length)).catch(()=>setPendingCount(null));
     try {
       const [balanceData, activityData] = await Promise.all([
         api.get('/api/user/balance'),
         api.get('/api/activities'),
       ]);
       setBalance(balanceData);
+      setFetchError(false);
       setActivities(activityData.slice(0, 10));
     } catch (e) {
+      setFetchError(true);
       console.error('Dashboard fetch error:', e);
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [user?.user_id]);
 
   useFocusEffect(
     useCallback(() => {
@@ -48,14 +54,14 @@ export default function DashboardScreen() {
     fetchData();
   };
 
-  const formatAmount = (amount: number) => {
-    return Math.abs(amount).toFixed(2);
-  };
-
   // Get currency symbol from user's default currency
   const currencyRows = balance?.by_currency || [];
   const activeBalance = currencyRows.find(row => row.currency === selectedCurrency) || currencyRows.find(row => row.currency === balance?.currency) || currencyRows[0] || balance;
-  const currencySymbol = (activeBalance?.currency || user?.default_currency || 'USD') + ' ';
+  const currencyCode = activeBalance?.currency || user?.default_currency || 'USD';
+  const formatAmount = (amount:number) => {
+    try{return new Intl.NumberFormat(currencyCode==='INR'?'en-IN':'en-US',{style:'currency',currency:currencyCode}).format(Math.abs(amount));}
+    catch{return `${currencyCode} ${Math.abs(amount).toFixed(2)}`;}
+  };
 
   const getTimeAgo = (dateStr: string) => {
     const diff = Date.now() - new Date(dateStr).getTime();
@@ -86,7 +92,7 @@ export default function DashboardScreen() {
         <View style={styles.header}>
           <View style={{flex:1}}>
             <Text style={styles.greeting}>Hello,</Text>
-            <Text style={styles.userName}>{user?.name || 'there'}</Text>
+            <Text style={styles.userName} numberOfLines={2}>{user?.name || 'there'}</Text>
           </View>
           <TouchableOpacity
             testID="search-btn"
@@ -110,19 +116,20 @@ export default function DashboardScreen() {
           {currencyRows.map(row => <TouchableOpacity key={row.currency} accessibilityRole="button" accessibilityState={{selected: activeBalance?.currency === row.currency}} onPress={() => setSelectedCurrency(row.currency)} style={{padding: 10, marginRight: 8, borderRadius: 8, backgroundColor: activeBalance?.currency === row.currency ? Colors.primaryLight : Colors.background}}><Text style={{color: Colors.textPrimary, fontWeight: '600'}}>{row.currency}</Text></TouchableOpacity>)}
         </ScrollView>}
         {offline&&<View style={{padding:12,backgroundColor:Colors.warningLight,borderRadius:10,marginBottom:12}}><Text style={{color:Colors.textPrimary,fontWeight:'600'}}>Offline · balances may be out of date. New expenses will sync later.</Text></View>}
+        {fetchError&&!offline&&<TouchableOpacity onPress={fetchData} style={styles.syncRow}><Feather name="alert-circle" size={18} color={Colors.danger}/><Text style={[styles.syncText,{color:Colors.danger}]}>Could not refresh balances. Tap to retry.</Text></TouchableOpacity>}
         {/* Balance Card */}
         <Reveal style={styles.balanceCard}>
           <Text style={styles.balanceLabel}>OVERALL BALANCE · {activeBalance?.currency || user?.default_currency || 'USD'}</Text>
-          <Text style={styles.balanceAmount}>
-            {!activeBalance?'Unavailable':((activeBalance.net_balance||0)>=0?'+':'-')+currencySymbol+formatAmount(activeBalance.net_balance||0)}
+          <Text style={styles.balanceAmount} numberOfLines={1} adjustsFontSizeToFit>
+            {!activeBalance?'Unavailable':((activeBalance.net_balance||0)>0?'+':(activeBalance.net_balance||0)<0?'−':'')+formatAmount(activeBalance.net_balance||0)}
           </Text>
           <View style={styles.balanceRow}>
             <View style={styles.balanceItem}>
               <View style={[styles.balanceDot, { backgroundColor: '#FFFFFF' }]} />
-              <View>
+              <View style={{flex:1,minWidth:0}}>
                 <Text style={styles.balanceItemLabel}>You are owed</Text>
-                <Text style={styles.balanceItemAmount}>
-                  {activeBalance?currencySymbol+formatAmount(activeBalance.total_owed||0):'—'}
+                <Text style={styles.balanceItemAmount} numberOfLines={1} adjustsFontSizeToFit>
+                  {activeBalance?formatAmount(activeBalance.total_owed||0):'—'}
                 </Text>
               </View>
             </View>
@@ -130,15 +137,15 @@ export default function DashboardScreen() {
               <View style={[styles.balanceDot, { backgroundColor: Colors.coral }]} />
               <View>
                 <Text style={styles.balanceItemLabel}>You owe</Text>
-                <Text style={styles.balanceItemAmount}>
-                  {activeBalance?currencySymbol+formatAmount(activeBalance.total_owe||0):'—'}
+                <Text style={styles.balanceItemAmount} numberOfLines={1} adjustsFontSizeToFit>
+                  {activeBalance?formatAmount(activeBalance.total_owe||0):'—'}
                 </Text>
               </View>
             </View>
           </View>
         </Reveal>
 
-        <TouchableOpacity onPress={()=>router.push('/outbox' as any)} style={{padding:12,marginBottom:12,backgroundColor:Colors.surface,borderRadius:12}}><Text style={{color:Colors.primaryDark,fontWeight:'600'}}>Pending offline expenses & sync</Text></TouchableOpacity>
+        {(offline||(pendingCount!==null&&pendingCount>0))&&<TouchableOpacity onPress={()=>router.push('/outbox' as any)} style={styles.syncRow}><Feather name="refresh-cw" size={17} color={Colors.primary}/><Text style={styles.syncText}>{pendingCount ? `${pendingCount} pending ${pendingCount===1?'expense':'expenses'}` : 'Offline sync'}</Text><Feather name="chevron-right" size={18} color={Colors.secondary}/></TouchableOpacity>}
         {/* Quick Actions */}
         <View style={styles.quickActions}>
           <TouchableOpacity
@@ -229,7 +236,7 @@ export default function DashboardScreen() {
                     styles.personAmount,
                     { color: person.amount >= 0 ? Colors.positive : Colors.negative }
                   ]}>
-                    {person.amount >= 0 ? '+' : '-'}{currencySymbol}{formatAmount(person.amount)}
+                    {person.amount >= 0 ? '+' : '-'}{formatAmount(person.amount)}
                   </Text>
                 </View>
               );
@@ -244,7 +251,8 @@ export default function DashboardScreen() {
             <View style={styles.emptyState}>
               <Feather name="inbox" size={40} color={Colors.border} />
               <Text style={styles.emptyText}>No activity yet</Text>
-              <Text style={styles.emptySubtext}>Create a group and add expenses to get started</Text>
+              <Text style={styles.emptySubtext}>Create a group and add expenses to get started.</Text>
+              <TouchableOpacity onPress={()=>router.push('/(tabs)/groups')} style={styles.emptyAction}><Text style={{color:Colors.primary,fontWeight:'700'}}>Explore groups</Text></TouchableOpacity>
             </View>
           ) : (
             activities.map((activity) => (
@@ -268,6 +276,7 @@ export default function DashboardScreen() {
             ))
           )}
         </View>
+        {!offline&&!pendingCount&&<TouchableOpacity onPress={()=>router.push('/outbox' as any)} style={styles.syncRow}><Feather name="refresh-cw" size={16} color={Colors.secondary}/><Text style={styles.syncText}>Offline expenses & sync</Text><Feather name="chevron-right" size={18} color={Colors.secondary}/></TouchableOpacity>}
       </ScrollView>
     </SafeAreaView>
   );
@@ -276,48 +285,48 @@ export default function DashboardScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
   loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  scrollContent: { paddingHorizontal: Spacing.lg, paddingBottom: 100 },
+  scrollContent: { paddingHorizontal: 20, paddingBottom: 24 },
   header: {
     flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
-    paddingTop: Spacing.md, paddingBottom: Spacing.lg,
+    paddingTop: 12, paddingBottom: 16,
   },
   greeting: { fontSize: 16, color: Colors.textSecondary },
-  userName: { fontSize: 28, fontWeight: '800', color: Colors.textPrimary, letterSpacing: -1 },
+  userName: { fontSize: 25, fontWeight: '800', color: Colors.textPrimary, letterSpacing: -1 },
   scanBtn: {
     width: 44, height: 44, borderRadius: 22,
     backgroundColor: Colors.surface, justifyContent: 'center', alignItems: 'center',
     ...Shadows.sm,
   },
   balanceCard: {
-    backgroundColor: Colors.primaryDark, borderRadius: 26,
-    padding: Spacing.lg, marginBottom: Spacing.lg, ...Shadows.md,
+    backgroundColor: Colors.primaryDark, borderRadius: 20,
+    padding: 20, marginBottom: 16,
   },
   balanceLabel: {
     fontSize: 12, fontWeight: '600', color: 'rgba(255,255,255,0.8)',
     letterSpacing: 1, marginBottom: Spacing.sm,
   },
   balanceAmount: {
-    fontSize: 40, fontWeight: '800', letterSpacing: -1.5, color: Colors.textInverse,
+    fontSize: 34, fontWeight: '800', letterSpacing: -1.5, color: Colors.textInverse,
     fontVariant: ['tabular-nums'], marginBottom: Spacing.md,
   },
-  balanceRow: { flexDirection: 'row', justifyContent: 'space-between' },
-  balanceItem: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm },
+  balanceRow: { flexDirection: 'row', gap:12 },
+  balanceItem: { flex:1,minWidth:0,flexDirection: 'row', alignItems: 'center', gap: 6 },
   balanceDot: { width: 10, height: 10, borderRadius: 5 },
   balanceItemLabel: { fontSize: 13, color: 'rgba(255,255,255,0.8)' },
-  balanceItemAmount: { fontSize: 18, fontWeight: '700', fontVariant: ['tabular-nums'], color: Colors.textInverse },
+  balanceItemAmount: { fontSize: 16, fontWeight: '700', fontVariant: ['tabular-nums'], color: Colors.textInverse },
   quickActions: {
     flexDirection: 'row', justifyContent: 'space-between',
-    marginBottom: Spacing.lg, gap: Spacing.sm,
+    marginBottom: 16, gap: 8,
   },
   quickActionBtn: {
     flex: 1, alignItems: 'center', backgroundColor: Colors.surface,
-    borderRadius: BorderRadius.md, padding: Spacing.md, ...Shadows.sm,
+    borderRadius: BorderRadius.md, padding: 10, borderWidth:1,borderColor:Colors.border,
   },
   quickActionIcon: {
-    width: 48, height: 48, borderRadius: 24,
+    width: 40, height: 40, borderRadius: 20,
     justifyContent: 'center', alignItems: 'center', marginBottom: Spacing.sm,
   },
-  quickActionText: { fontSize: 13, fontWeight: '600', color: Colors.textPrimary },
+  quickActionText: { fontSize: 12, textAlign:'center',fontWeight: '600', color: Colors.textPrimary },
   quickActionsSecondary: {
     flexDirection: 'row', justifyContent: 'space-between',
     marginBottom: Spacing.lg, gap: Spacing.sm,
@@ -325,7 +334,7 @@ const styles = StyleSheet.create({
   quickActionBtnSmall: {
     flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
     gap: Spacing.xs, backgroundColor: Colors.surface,
-    borderRadius: BorderRadius.pill, paddingVertical: Spacing.sm,
+    borderRadius: BorderRadius.pill, minHeight:44,paddingVertical: Spacing.sm,
     borderWidth: 1, borderColor: Colors.border,
   },
   quickActionSmallText: { fontSize: 13, fontWeight: '600', color: Colors.textPrimary },
@@ -347,7 +356,10 @@ const styles = StyleSheet.create({
   personAvatarText: { fontSize: 15, fontWeight: '700', color: Colors.textInverse },
   personName: { flex: 1, fontSize: 16, fontWeight: '600', color: Colors.textPrimary },
   personAmount: { fontSize: 17, fontWeight: '700', fontVariant: ['tabular-nums'] },
-  emptyState: { alignItems: 'center', paddingVertical: Spacing.xxl },
+  emptyState: { alignItems: 'center', padding:20,backgroundColor:Colors.surface,borderRadius:12,borderWidth:1,borderColor:Colors.border },
+  emptyAction:{paddingVertical:12,paddingHorizontal:18,marginTop:8},
+  syncRow:{minHeight:44,flexDirection:'row',alignItems:'center',gap:8,padding:10,marginBottom:12,borderRadius:10,backgroundColor:Colors.surface,borderWidth:1,borderColor:Colors.border},
+  syncText:{flex:1,fontSize:13,color:Colors.textPrimary,fontWeight:'600'},
   emptyText: { fontSize: 17, fontWeight: '600', color: Colors.textPrimary, marginTop: Spacing.md },
   emptySubtext: { fontSize: 14, color: Colors.textSecondary, marginTop: Spacing.xs, textAlign: 'center' },
   activityRow: {
