@@ -1,3 +1,4 @@
+import {useUiStyles, type Palette} from '../src/context/AppearanceContext';
 import React, { useState, useEffect, useRef } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet,
@@ -13,6 +14,7 @@ import * as Linking from 'expo-linking';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 export default function LoginScreen() {
+  const {Colors,styles}=useUiStyles(makeStyles);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -195,20 +197,20 @@ export default function LoginScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles=(Colors:Palette)=>StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
   flex: { flex: 1 },
   loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: Colors.background },
-  scrollContent: { flexGrow: 1, paddingHorizontal: Spacing.lg, justifyContent: 'center' },
-  header: { alignItems: 'center', marginBottom: Spacing.xxl },
+  scrollContent: { flexGrow: 1, paddingHorizontal: Spacing.lg, justifyContent: 'center',paddingVertical:24 },
+  header: { alignItems: 'center', marginBottom: 24 },
   logoContainer: {
-    width: 88, height: 88, borderRadius: 22,
+    width: 64, height: 64, borderRadius: 18,
     backgroundColor: Colors.primary, justifyContent: 'center', alignItems: 'center',
     marginBottom: Spacing.md,
-    shadowColor: Colors.primary, shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.3, shadowRadius: 16, elevation: 8,
+    shadowColor: Colors.primary, shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.12, shadowRadius: 8, elevation: 2,
   },
-  logoText: { fontSize: 44, fontWeight: '800', color: Colors.textInverse },
-  title: { fontSize: 36, fontWeight: '800', color: Colors.primary, letterSpacing: -1.5 },
+  logoText: { fontSize: 32, fontWeight: '800', color: Colors.textInverse },
+  title: { fontSize: 30, fontWeight: '800', color: Colors.primary, letterSpacing: -1.5 },
   subtitle: { fontSize: 16, color: Colors.textSecondary, marginTop: Spacing.xs },
   form: { gap: Spacing.md },
   inputContainer: {
@@ -221,10 +223,10 @@ const styles = StyleSheet.create({
   input: { flex: 1, fontSize: 16, color: Colors.textPrimary, paddingVertical: Spacing.md },
   eyeBtn: { padding: Spacing.sm },
   primaryBtn: {
-    backgroundColor: Colors.primary, borderRadius: BorderRadius.pill,
+    backgroundColor: Colors.primary, borderRadius: BorderRadius.md,
     minHeight: 56, justifyContent: 'center', alignItems: 'center',
     marginTop: Spacing.sm,
-    shadowColor: Colors.primary, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.3, shadowRadius: 8, elevation: 4,
+    shadowColor: Colors.primary, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.12, shadowRadius: 4, elevation: 1,
   },
   primaryBtnText: { color: Colors.textInverse, fontSize: 17, fontWeight: '600' },
   divider: { flexDirection: 'row', alignItems: 'center', marginVertical: Spacing.sm },
