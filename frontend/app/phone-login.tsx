@@ -1,7 +1,8 @@
+import {useUiStyles, type Palette} from '../src/context/AppearanceContext';
 import React, { useState, useRef } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet,
-  KeyboardAvoidingView, Platform, ActivityIndicator, Alert
+  KeyboardAvoidingView, Platform, ActivityIndicator, Alert, ScrollView
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
@@ -25,6 +26,7 @@ const COUNTRY_CODES = [
 ];
 
 export default function PhoneLoginScreen() {
+  const {Colors,styles}=useUiStyles(makeStyles);
   const [step, setStep] = useState<'phone' | 'otp'>('phone');
   const [countryCode, setCountryCode] = useState('+1');
   const [phoneNumber, setPhoneNumber] = useState('');
@@ -111,7 +113,7 @@ export default function PhoneLoginScreen() {
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={styles.flex}
       >
-        <View style={styles.content}>
+        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
           {/* Back Button */}
           <TouchableOpacity style={styles.backBtn} onPress={() => router.back()}>
             <Feather name="arrow-left" size={24} color={Colors.textPrimary} />
@@ -239,22 +241,22 @@ export default function PhoneLoginScreen() {
               </TouchableOpacity>
             </View>
           )}
-        </View>
+        </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles=(Colors:Palette)=>StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
   flex: { flex: 1 },
-  content: { flex: 1, paddingHorizontal: Spacing.lg },
+  content: { flexGrow:1,paddingHorizontal:20,paddingBottom:24 },
   backBtn: {
     width: 44, height: 44, borderRadius: 22,
     backgroundColor: Colors.surface, justifyContent: 'center', alignItems: 'center',
     marginTop: Spacing.md,
   },
-  header: { alignItems: 'center', marginTop: Spacing.xxl, marginBottom: Spacing.xl },
+  header: { alignItems: 'center', marginTop: 24, marginBottom: Spacing.xl },
   iconContainer: {
     width: 72, height: 72, borderRadius: 36,
     backgroundColor: Colors.primaryLight, justifyContent: 'center', alignItems: 'center',
@@ -287,7 +289,7 @@ const styles = StyleSheet.create({
   phonePrefix: { fontSize: 18, fontWeight: '600', color: Colors.textSecondary, marginRight: Spacing.sm },
   phoneInput: { flex: 1, fontSize: 18, color: Colors.textPrimary, paddingVertical: Spacing.md },
   primaryBtn: {
-    backgroundColor: Colors.primary, borderRadius: BorderRadius.pill,
+    backgroundColor: Colors.primary, borderRadius: BorderRadius.md,
     minHeight: 56, justifyContent: 'center', alignItems: 'center',
     marginTop: Spacing.md,
   },
