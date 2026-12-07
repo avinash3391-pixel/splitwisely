@@ -1,3 +1,4 @@
+import ScreenState from '../../src/components/ScreenState';
 import {useUiStyles, type Palette} from '../../src/context/AppearanceContext';
 import React, { useState, useEffect, useCallback } from 'react';
 import {
@@ -156,7 +157,7 @@ export default function ExpenseDetailScreen() {
     return (
       <SafeAreaView style={styles.container}>
         <View style={styles.loadingContainer}>
-          <Text style={styles.errorText}>Expense not found</Text>
+          <ScreenState kind="error" title="Expense unavailable" message="The item may be unavailable or your connection may have failed." actionLabel="Retry" onAction={fetchExpense}/><TouchableOpacity accessibilityRole="button" onPress={()=>router.back()} style={{padding:14}}><Text style={{color:Colors.primary,fontWeight:'600'}}>Go back</Text></TouchableOpacity>
         </View>
       </SafeAreaView>
     );
@@ -365,7 +366,7 @@ export default function ExpenseDetailScreen() {
 
 const makeStyles=(Colors:Palette)=>StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
-  loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
+  loadingContainer: { flex: 1, justifyContent: 'center', paddingHorizontal:20 },
   errorText: { fontSize: 16, color: Colors.textSecondary },
   header: {
     flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
