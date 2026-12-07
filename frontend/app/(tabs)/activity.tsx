@@ -15,13 +15,16 @@ export default function ActivityScreen() {
   const router=useRouter();
   const [activities, setActivities] = useState<Activity[]>([]);
   const [loading, setLoading] = useState(true);
+  const [fetchError,setFetchError]=useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
   const fetchActivities = useCallback(async () => {
     try {
       const data = await api.get('/api/activities');
       setActivities(data);
+      setFetchError(false);
     } catch (e) {
+      setFetchError(true);
       console.error('Fetch activities error:', e);
     } finally {
       setLoading(false);
@@ -93,7 +96,7 @@ export default function ActivityScreen() {
       >
         <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between'}}><Text style={styles.title}>Activity</Text><TouchableOpacity accessibilityLabel="Open notifications" onPress={()=>router.push('/notifications' as any)} style={{padding:12}}><Feather name="bell" size={24} color={Colors.primaryDark}/></TouchableOpacity></View>
 
-        {activities.length === 0 ? (
+        {fetchError ? <TouchableOpacity onPress={fetchActivities} style={{padding:16,borderRadius:12,backgroundColor:Colors.surface}}><Text style={{color:Colors.danger}}>Could not refresh activity. Tap to retry.</Text></TouchableOpacity> : activities.length === 0 ? (
           <View style={styles.emptyState}>
             <Feather name="activity" size={48} color={Colors.border} />
             <Text style={styles.emptyText}>No activity yet</Text>
