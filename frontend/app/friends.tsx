@@ -1,3 +1,4 @@
+import ScreenState from '../src/components/ScreenState';
 import {useUiStyles, type Palette} from '../src/context/AppearanceContext';
 import React, { useState, useCallback } from 'react';
 import {
@@ -31,6 +32,7 @@ export default function FriendsScreen() {
   const [identifier, setIdentifier] = useState('');
   const [sending, setSending] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [fetchError,setFetchError]=useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
   const fetchFriends = useCallback(async () => {
@@ -38,7 +40,9 @@ export default function FriendsScreen() {
       const [data, pending] = await Promise.all([api.get('/api/friends'), api.get('/api/friends/requests')]);
       setFriends(data);
       setRequests(pending);
+      setFetchError(false);
     } catch (e) {
+      setFetchError(true);
       console.error('Fetch friends error:', e);
     } finally {
       setLoading(false);
@@ -122,12 +126,9 @@ export default function FriendsScreen() {
           <View style={[styles.summaryCard, {borderLeftColor: Colors.danger}]}><Text style={styles.summaryLabel}>You owe · {currency}</Text><Text style={[styles.summaryAmount, {color: Colors.danger}]}>{currency} {total.owe.toFixed(2)}</Text></View>
         </View>)}
         {/* Friends List */}
-        {friends.length === 0 ? (
-          <View style={styles.emptyState}>
-            <Feather name="user-plus" size={48} color={Colors.border} />
-            <Text style={styles.emptyText}>No friends yet</Text>
-            <Text style={styles.emptySubtext}>Send a friend request or join a shared group</Text>
-          </View>
+        {fetchError&&<ScreenState kind="error" title="Unable to refresh friends" message="Check your connection and retry." actionLabel="Retry" onAction={fetchFriends}/>}
+        {friends.length === 0 ? (!fetchError&&
+          <ScreenState kind="empty" icon="user-plus" title="No friends yet" message="Send a friend request or join a shared group."/>
         ) : (
           friends.map((friend) => (
             <View key={friend.user_id} testID={`friend-${friend.user_id}`} style={styles.friendCard}>
