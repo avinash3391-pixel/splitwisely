@@ -1,3 +1,4 @@
+import ScreenState from '../../src/components/ScreenState';
 import {useUiStyles, type Palette} from '../../src/context/AppearanceContext';
 import {MotionTouchable as TouchableOpacity} from '../../src/components/Motion';
 import React, { useState, useCallback } from 'react';
@@ -28,6 +29,7 @@ export default function GroupsScreen() {
   const [groups, setGroups] = useState<Group[]>([]);
   const [loading, setLoading] = useState(true);
   const [query,setQuery]=useState('');
+  const [fetchError,setFetchError]=useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
   const [showContactPicker, setShowContactPicker] = useState(false);
@@ -40,7 +42,9 @@ export default function GroupsScreen() {
       const data = await api.get('/api/groups');
       if(user)void cacheGroups(user.user_id,data.filter((g:Group)=>!g.archived)).catch(()=>{});
       setGroups(data.filter((group: Group) => group.kind !== 'friend'));
+      setFetchError(false);
     } catch (e) {
+      setFetchError(true);
       if(user){const cached=await cachedGroups(user.user_id).catch(()=>[]);setGroups(cached.filter(g=>g.kind!=='friend'));}
     } finally {
       setLoading(false);
@@ -130,20 +134,9 @@ export default function GroupsScreen() {
           <Text style={{color: Colors.primary, fontWeight: '600'}}>Join with invitation link or code</Text>
         </TouchableOpacity>
         {!!groups.length&&<View style={{flexDirection:'row',alignItems:'center',gap:8,backgroundColor:Colors.surface,borderWidth:1,borderColor:Colors.border,borderRadius:12,paddingHorizontal:12,marginBottom:12}}><Feather name="search" size={18} color={Colors.secondary}/><TextInput accessibilityLabel="Search groups" placeholder="Search groups" placeholderTextColor={Colors.secondary} value={query} onChangeText={setQuery} style={{flex:1,minHeight:44,color:Colors.textPrimary}}/></View>}
-        {groups.length === 0 ? (
-          <View style={styles.emptyState}>
-            <Feather name="users" size={48} color={Colors.border} />
-            <Text style={styles.emptyText}>No groups yet</Text>
-            <Text style={styles.emptySubtext}>Create a group to start splitting expenses</Text>
-            <TouchableOpacity
-              testID="empty-create-group-btn"
-              style={styles.emptyBtn}
-              onPress={() => setShowCreate(true)}
-              activeOpacity={0.7}
-            >
-              <Text style={styles.emptyBtnText}>Create Group</Text>
-            </TouchableOpacity>
-          </View>
+        {fetchError&&<ScreenState kind="error" title={groups.length?'Showing cached groups':'Unable to load groups'} message="Check your connection and refresh." actionLabel="Retry" onAction={fetchGroups}/>}
+        {groups.length === 0 ? (!fetchError&&
+          <ScreenState kind="empty" icon="users" title="No groups yet" message="Create a group to start splitting expenses." actionLabel="Create group" onAction={()=>setShowCreate(true)}/>
         ) : (
           groups.filter(group=>group.name.toLowerCase().includes(query.trim().toLowerCase())).map((group) => (
             <TouchableOpacity
