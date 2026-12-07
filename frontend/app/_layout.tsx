@@ -4,6 +4,10 @@ import {useReducedMotion} from '../src/components/Motion';
 import { Stack, useRouter } from 'expo-router';
 import { AuthProvider } from '../src/context/AuthContext';
 import { StatusBar } from 'expo-status-bar';
+import { Colors } from '../src/utils/colors';
+import { DefaultTheme, ThemeProvider } from '@react-navigation/native';
+
+const navigationTheme = { ...DefaultTheme, colors: { ...DefaultTheme.colors, background: Colors.background, card: Colors.surface, text: Colors.textPrimary, border: Colors.border, primary: Colors.primary } };
 import * as Notifications from 'expo-notifications';
 import * as Linking from 'expo-linking';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -75,9 +79,10 @@ export default function RootLayout() {
   }, []);
 
   return (
+    <ThemeProvider value={navigationTheme}>
     <AuthProvider>
       <StatusBar style="dark" />
-      <Stack screenOptions={{ headerShown: false, animation: reduced?'none':'default', gestureEnabled:true }}>
+      <Stack screenOptions={{ headerShown: false, animation: reduced?'none':'default', gestureEnabled:true, statusBarStyle:'dark', contentStyle:{backgroundColor:Colors.background} }}>
         <Stack.Screen name="index" />
         <Stack.Screen name="signup" />
         <Stack.Screen name="reset-password" />
@@ -101,5 +106,6 @@ export default function RootLayout() {
         <Stack.Screen name="receipt-scanner" options={{ presentation: 'modal' }} />
       </Stack>
     </AuthProvider>
+    </ThemeProvider>
   );
 }
