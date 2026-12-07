@@ -4,14 +4,14 @@ import {Feather} from '@expo/vector-icons';
 import {useUiStyles,type Palette} from '../context/AppearanceContext';
 import {MotionTouchable} from './Motion';
 
-type Props={kind:'loading'|'empty'|'error';title:string;message?:string;actionLabel?:string;onAction?:()=>void;icon?:React.ComponentProps<typeof Feather>['name']};
-export default function ScreenState({kind,title,message,actionLabel,onAction,icon}:Props){
+type Props={kind:'loading'|'empty'|'error';title:string;message?:string;actionLabel?:string;actionTestID?:string;onAction?:()=>void;icon?:React.ComponentProps<typeof Feather>['name']};
+export default function ScreenState({kind,title,message,actionLabel,actionTestID,onAction,icon}:Props){
   const {Colors,styles}=useUiStyles(makeStyles);
   return <View style={styles.card} accessible={!onAction} accessibilityLiveRegion="polite">
     {kind==='loading'?<ActivityIndicator color={Colors.primary} size="small"/>:<View style={[styles.icon,{backgroundColor:kind==='error'?Colors.dangerLight:Colors.primaryLight}]}><Feather name={icon||(kind==='error'?'alert-circle':'inbox')} size={24} color={kind==='error'?Colors.danger:Colors.primary}/></View>}
     <Text accessibilityRole="header" style={styles.title}>{title}</Text>
     {!!message&&<Text style={styles.message}>{message}</Text>}
-    {!!onAction&&!!actionLabel&&<MotionTouchable onPress={onAction} style={styles.action} accessibilityLabel={actionLabel}><Text style={styles.actionText}>{actionLabel}</Text></MotionTouchable>}
+    {!!onAction&&!!actionLabel&&<MotionTouchable testID={actionTestID} onPress={onAction} style={styles.action} accessibilityLabel={actionLabel}><Text style={styles.actionText}>{actionLabel}</Text></MotionTouchable>}
   </View>;
 }
 const makeStyles=(Colors:Palette)=>StyleSheet.create({
