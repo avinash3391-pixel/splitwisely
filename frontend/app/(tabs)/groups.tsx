@@ -136,7 +136,7 @@ export default function GroupsScreen() {
         {!!groups.length&&<View style={{flexDirection:'row',alignItems:'center',gap:8,backgroundColor:Colors.surface,borderWidth:1,borderColor:Colors.border,borderRadius:12,paddingHorizontal:12,marginBottom:12}}><Feather name="search" size={18} color={Colors.secondary}/><TextInput accessibilityLabel="Search groups" placeholder="Search groups" placeholderTextColor={Colors.secondary} value={query} onChangeText={setQuery} style={{flex:1,minHeight:44,color:Colors.textPrimary}}/></View>}
         {fetchError&&<ScreenState kind="error" title={groups.length?'Showing cached groups':'Unable to load groups'} message="Check your connection and refresh." actionLabel="Retry" onAction={fetchGroups}/>}
         {groups.length === 0 ? (!fetchError&&
-          <ScreenState kind="empty" icon="users" title="No groups yet" message="Create a group to start splitting expenses." actionLabel="Create group" onAction={()=>setShowCreate(true)}/>
+          <ScreenState kind="empty" icon="users" title="No groups yet" message="Create a group to start splitting expenses." actionLabel="Create group" actionTestID="empty-create-group-btn" onAction={()=>setShowCreate(true)}/>
         ) : (
           groups.filter(group=>group.name.toLowerCase().includes(query.trim().toLowerCase())).map((group) => (
             <TouchableOpacity
