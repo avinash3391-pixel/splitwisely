@@ -1,3 +1,4 @@
+import {useUiStyles, type Palette} from '../../src/context/AppearanceContext';
 import {MotionTouchable as TouchableOpacity} from '../../src/components/Motion';
 import React, { useState, useCallback } from 'react';
 import {
@@ -21,6 +22,7 @@ interface MemberToAdd {
 }
 
 export default function GroupsScreen() {
+  const {Colors,styles}=useUiStyles(makeStyles);
   const router = useRouter();
   const {user,offline}=useAuth();
   const [groups, setGroups] = useState<Group[]>([]);
@@ -250,24 +252,24 @@ export default function GroupsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles=(Colors:Palette)=>StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
   loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  scrollContent: { paddingHorizontal: Spacing.lg, paddingBottom: 100 },
+  scrollContent: { paddingHorizontal: 20, paddingBottom: 24 },
   header: {
     flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
     paddingTop: Spacing.md, paddingBottom: Spacing.lg,
   },
-  title: { fontSize: 32, fontWeight: '800', color: Colors.textPrimary, letterSpacing: -1 },
+  title: { fontSize: 28, fontWeight: '800', color: Colors.textPrimary, letterSpacing: -1 },
   addBtn: {
     width: 44, height: 44, borderRadius: 22,
     backgroundColor: Colors.primary, justifyContent: 'center', alignItems: 'center',
   },
-  emptyState: { alignItems: 'center', paddingVertical: Spacing.xxl },
+  emptyState: { alignItems: 'center', paddingVertical: 24 },
   emptyText: { fontSize: 18, fontWeight: '600', color: Colors.textPrimary, marginTop: Spacing.md },
   emptySubtext: { fontSize: 14, color: Colors.textSecondary, marginTop: Spacing.xs, textAlign: 'center' },
   emptyBtn: {
-    backgroundColor: Colors.primary, borderRadius: BorderRadius.pill,
+    backgroundColor: Colors.primary, borderRadius: BorderRadius.md,
     paddingHorizontal: Spacing.lg, paddingVertical: Spacing.md, marginTop: Spacing.lg,
   },
   emptyBtnText: { color: Colors.textInverse, fontSize: 15, fontWeight: '600' },
