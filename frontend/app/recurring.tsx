@@ -1,3 +1,4 @@
+import {useUiStyles, type Palette} from '../src/context/AppearanceContext';
 import React, { useState, useEffect } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, ScrollView,
@@ -20,6 +21,7 @@ const FREQUENCIES = [
 ];
 
 export default function RecurringExpenseScreen() {
+  const {Colors,styles}=useUiStyles(makeStyles);
   const { user } = useAuth();
   const router = useRouter();
   const params = useLocalSearchParams<{ groupId?: string; groupName?: string }>();
@@ -268,7 +270,7 @@ export default function RecurringExpenseScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles=(Colors:Palette)=>StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
   header: {
     flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
@@ -276,7 +278,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1, borderBottomColor: Colors.border,
   },
   headerTitle: { fontSize: 18, fontWeight: '700', color: Colors.textPrimary },
-  scrollContent: { paddingHorizontal: Spacing.lg, paddingTop: Spacing.lg, paddingBottom: 100 },
+  scrollContent: { paddingHorizontal: Spacing.lg, paddingTop: Spacing.lg, paddingBottom: 24 },
   formCard: {
     backgroundColor: Colors.surface, borderRadius: BorderRadius.lg,
     padding: Spacing.lg, marginBottom: Spacing.lg, ...Shadows.md,
@@ -316,11 +318,11 @@ const styles = StyleSheet.create({
   chipText: { fontSize: 14, fontWeight: '600', color: Colors.textPrimary },
   chipTextActive: { color: Colors.textInverse },
   createBtn: {
-    backgroundColor: Colors.primary, borderRadius: BorderRadius.pill,
+    backgroundColor: Colors.primary, borderRadius: BorderRadius.md,
     minHeight: 52, justifyContent: 'center', alignItems: 'center',
   },
   createBtnText: { fontSize: 16, fontWeight: '600', color: Colors.textInverse },
-  emptyState: { alignItems: 'center', paddingVertical: Spacing.xxl },
+  emptyState: { alignItems: 'center', paddingVertical: 24 },
   emptyText: { fontSize: 18, fontWeight: '600', color: Colors.textPrimary, marginTop: Spacing.md },
   emptySubtext: { fontSize: 14, color: Colors.textSecondary, marginTop: Spacing.xs, textAlign: 'center' },
   recurringCard: {
