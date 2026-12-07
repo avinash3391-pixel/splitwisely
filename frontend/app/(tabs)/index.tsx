@@ -1,3 +1,4 @@
+import ScreenState from '../../src/components/ScreenState';
 import {useUiStyles, type Palette} from '../../src/context/AppearanceContext';
 import React, { useState, useCallback } from 'react';
 import {
@@ -250,12 +251,7 @@ export default function DashboardScreen() {
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>RECENT ACTIVITY</Text>
           {activities.length === 0 ? (
-            <View style={styles.emptyState}>
-              <Feather name="inbox" size={40} color={Colors.border} />
-              <Text style={styles.emptyText}>No activity yet</Text>
-              <Text style={styles.emptySubtext}>Create a group and add expenses to get started.</Text>
-              <TouchableOpacity onPress={()=>router.push('/(tabs)/groups')} style={styles.emptyAction}><Text style={{color:Colors.primary,fontWeight:'700'}}>Explore groups</Text></TouchableOpacity>
-            </View>
+            <ScreenState kind="empty" title="No recent activity" message="Create a group and add expenses to get started." actionLabel="Explore groups" onAction={()=>router.push('/(tabs)/groups')}/>
           ) : (
             activities.map((activity) => (
               <View key={activity.activity_id} style={styles.activityRow}>
