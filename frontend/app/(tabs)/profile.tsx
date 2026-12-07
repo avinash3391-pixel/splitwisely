@@ -97,13 +97,7 @@ export default function ProfileScreen() {
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       <ScrollView contentContainerStyle={styles.scrollContent}>
-        <View style={{padding:16,marginTop:12,marginBottom:16,gap:10,borderRadius:14,borderWidth:1,borderColor:Colors.border,backgroundColor:Colors.surface}}>
-          <Text style={{fontSize:15,fontWeight:'700',color:Colors.textPrimary}}>Appearance</Text>
-          <View style={{flexDirection:'row',gap:8}}>
-            {(['system','light','dark'] as const).map(v=><TouchableOpacity key={v} accessibilityRole="button" accessibilityState={{selected:preference===v}} onPress={()=>setPreference(v)} style={{flex:1,minHeight:44,justifyContent:'center',alignItems:'center',borderRadius:10,borderWidth:1,borderColor:preference===v?Colors.primary:Colors.border,backgroundColor:preference===v?Colors.primaryLight:Colors.surface}}><Text style={{color:Colors.textPrimary,fontWeight:'600',textTransform:'capitalize'}}>{v}</Text></TouchableOpacity>)}
-          </View>
-        </View>
-        <Text style={styles.title}>Profile</Text>
+        <Text style={styles.title}>Account</Text>
 
         {/* Avatar */}
         <View style={styles.avatarSection}>
@@ -136,6 +130,12 @@ export default function ProfileScreen() {
         {/* Settings */}
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>SETTINGS</Text>
+        <View style={{padding:16,marginTop:12,marginBottom:16,gap:10,borderRadius:14,borderWidth:1,borderColor:Colors.border,backgroundColor:Colors.surface}}>
+          <Text style={{fontSize:15,fontWeight:'700',color:Colors.textPrimary}}>Appearance</Text>
+          <View style={{flexDirection:'row',gap:8}}>
+            {(['system','light','dark'] as const).map(v=><TouchableOpacity key={v} accessibilityRole="button" accessibilityState={{selected:preference===v}} onPress={()=>setPreference(v)} style={{flex:1,minHeight:44,justifyContent:'center',alignItems:'center',borderRadius:10,borderWidth:1,borderColor:preference===v?Colors.primary:Colors.border,backgroundColor:preference===v?Colors.primaryLight:Colors.surface}}><Text style={{color:Colors.textPrimary,fontWeight:'600',textTransform:'capitalize'}}>{v}</Text></TouchableOpacity>)}
+          </View>
+        </View>
 
           <View style={styles.settingCard}>
             <View style={styles.settingRow}>
