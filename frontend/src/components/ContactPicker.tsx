@@ -1,3 +1,4 @@
+import {useUiStyles, type Palette} from '../context/AppearanceContext';
 import React, { useState, useEffect } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet,
@@ -15,6 +16,7 @@ interface ContactPickerProps {
 }
 
 export default function ContactPicker({ onSelectContact, onClose, visible }: ContactPickerProps) {
+  const {Colors,styles}=useUiStyles(makeStyles);
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [filteredContacts, setFilteredContacts] = useState<Contact[]>([]);
   const [search, setSearch] = useState('');
@@ -249,7 +251,7 @@ export default function ContactPicker({ onSelectContact, onClose, visible }: Con
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles=(Colors:Palette)=>StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: Colors.background,
