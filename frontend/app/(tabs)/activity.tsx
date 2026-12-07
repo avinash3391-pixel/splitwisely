@@ -1,3 +1,4 @@
+import ScreenState from '../../src/components/ScreenState';
 import {useUiStyles, type Palette} from '../../src/context/AppearanceContext';
 import React, { useState, useCallback } from 'react';
 import {
@@ -96,12 +97,8 @@ export default function ActivityScreen() {
       >
         <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between'}}><Text style={styles.title}>Activity</Text><TouchableOpacity accessibilityLabel="Open notifications" onPress={()=>router.push('/notifications' as any)} style={{padding:12}}><Feather name="bell" size={24} color={Colors.primaryDark}/></TouchableOpacity></View>
 
-        {fetchError ? <TouchableOpacity onPress={fetchActivities} style={{padding:16,borderRadius:12,backgroundColor:Colors.surface}}><Text style={{color:Colors.danger}}>Could not refresh activity. Tap to retry.</Text></TouchableOpacity> : activities.length === 0 ? (
-          <View style={styles.emptyState}>
-            <Feather name="activity" size={48} color={Colors.border} />
-            <Text style={styles.emptyText}>No activity yet</Text>
-            <Text style={styles.emptySubtext}>Your expense history will appear here</Text>
-          </View>
+        {fetchError ? <ScreenState kind="error" title="Unable to refresh activity" actionLabel="Retry" onAction={fetchActivities}/> : activities.length === 0 ? (
+          <ScreenState kind="empty" icon="bell" title="No activity yet" message="Your expenses, settlements and invitations will appear here."/>
         ) : (
           activities.map((activity) => (
             <View key={activity.activity_id} style={styles.activityRow}>
