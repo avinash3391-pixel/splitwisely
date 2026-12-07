@@ -1,3 +1,4 @@
+import {useUiStyles, type Palette} from '../src/context/AppearanceContext';
 import React,{useState,useEffect} from 'react';
 import {View,Text,TextInput,TouchableOpacity,ScrollView,Switch,Alert,StyleSheet,Platform,Share} from 'react-native';
 import {SafeAreaView} from 'react-native-safe-area-context';
@@ -8,6 +9,7 @@ import {Colors} from '../src/utils/colors';
 import {clearOffline,pendingExpenses} from '../src/utils/offline';
 import {exportFile} from '../src/utils/exportFile';
 export default function AccountSettings(){
+  const {Colors,styles:st}=useUiStyles(makeStyles);
   const {user,refreshUser,logout}=useAuth(),router=useRouter();
   const [push,setPush]=useState(user?.notification_preferences?.push_enabled!==false),[split,setSplit]=useState(user?.default_split||'equal'),[upi,setUpi]=useState(user?.upi_id||''),[confirmation,setConfirmation]=useState(''),[busy,setBusy]=useState(false);
   async function run(work:()=>Promise<void>){if(busy)return;setBusy(true);try{await work();}catch(e:any){Alert.alert('Unable to continue',e.message);}finally{setBusy(false);}}
@@ -23,4 +25,4 @@ export default function AccountSettings(){
     <TouchableOpacity disabled={busy||confirmation!=='DELETE'} onPress={()=>run(async()=>{if(user&&(await pendingExpenses(user.user_id)).length)throw new Error('Resolve pending expenses before deleting your account');await api.post('/api/account/delete',{confirm:confirmation});if(user)await clearOffline(user.user_id).catch(()=>{});await logout();router.replace('/');})}><Text style={{color:Colors.danger,fontWeight:'700',opacity:confirmation==='DELETE'?1:.4}}>Permanently delete account</Text></TouchableOpacity></View>
   </ScrollView></SafeAreaView>;
 }
-const st=StyleSheet.create({page:{flex:1,backgroundColor:Colors.background},body:{padding:24,gap:16},title:{fontSize:28,fontWeight:'800',color:Colors.textPrimary},heading:{fontSize:17,fontWeight:'700',color:Colors.textPrimary},card:{padding:16,borderRadius:14,backgroundColor:Colors.surface,gap:12},muted:{color:Colors.textSecondary,lineHeight:21},link:{color:Colors.primaryDark,fontWeight:'700'},input:{borderWidth:1,borderColor:Colors.border,borderRadius:10,padding:12,color:Colors.textPrimary},button:{backgroundColor:Colors.primary,padding:16,borderRadius:12,alignItems:'center'},btnText:{color:'#fff',fontWeight:'700'}});
+const makeStyles=(Colors:Palette)=>StyleSheet.create({page:{flex:1,backgroundColor:Colors.background},body:{padding:24,gap:16},title:{fontSize:28,fontWeight:'800',color:Colors.textPrimary},heading:{fontSize:17,fontWeight:'700',color:Colors.textPrimary},card:{padding:16,borderRadius:14,backgroundColor:Colors.surface,gap:12},muted:{color:Colors.textSecondary,lineHeight:21},link:{color:Colors.primaryDark,fontWeight:'700'},input:{borderWidth:1,borderColor:Colors.border,borderRadius:10,padding:12,color:Colors.textPrimary},button:{backgroundColor:Colors.primary,padding:16,borderRadius:12,alignItems:'center'},btnText:{color:Colors.textInverse,fontWeight:'700'}});
