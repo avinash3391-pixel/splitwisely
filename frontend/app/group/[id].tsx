@@ -1,3 +1,4 @@
+import {useUiStyles, type Palette} from '../../src/context/AppearanceContext';
 import {MotionTouchable as TouchableOpacity} from '../../src/components/Motion';
 import React, { useState, useCallback } from 'react';
 import {
@@ -22,6 +23,7 @@ const CATEGORY_ICONS: Record<string, string> = {
 };
 
 export default function GroupDetailScreen() {
+  const {Colors,styles}=useUiStyles(makeStyles);
   const { id } = useLocalSearchParams<{ id: string }>();
   const { user } = useAuth();
   const router = useRouter();
@@ -150,8 +152,9 @@ export default function GroupDetailScreen() {
   }
 
   return (
-    <SafeAreaView style={styles.container} edges={['top']}>
+    <SafeAreaView style={styles.container} edges={['top','bottom']}>
       <ScrollView
+        style={{flex:1}}
         contentContainerStyle={styles.scrollContent}
         refreshControl={
           <RefreshControl refreshing={refreshing}
@@ -391,7 +394,7 @@ export default function GroupDetailScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles=(Colors:Palette)=>StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
   loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   errorText: { fontSize: 16, color: Colors.textSecondary },
@@ -403,10 +406,10 @@ const styles = StyleSheet.create({
   groupName: { fontSize: 28, fontWeight: '800', color: Colors.textPrimary, letterSpacing: -1 },
   memberCount: { fontSize: 14, color: Colors.textSecondary, marginTop: 2 },
   membersRow: { marginBottom: Spacing.sm },
-  groupActionsRow: { flexDirection: 'row', gap: Spacing.sm, marginBottom: Spacing.md },
+  groupActionsRow: { flexDirection: 'row', flexWrap:'wrap', gap: Spacing.sm, marginBottom: Spacing.md },
   groupActionChip: {
     flexDirection: 'row', alignItems: 'center', gap: 4,
-    paddingHorizontal: Spacing.md, paddingVertical: 6,
+    paddingHorizontal: Spacing.md, minHeight:44,paddingVertical: 8,
     borderRadius: BorderRadius.pill, borderWidth: 1, borderColor: Colors.border,
     backgroundColor: Colors.surface,
   },
@@ -426,7 +429,7 @@ const styles = StyleSheet.create({
   tabActive: { backgroundColor: Colors.surface, ...Shadows.sm },
   tabText: { fontSize: 14, fontWeight: '600', color: Colors.textSecondary },
   tabTextActive: { color: Colors.textPrimary },
-  emptyState: { alignItems: 'center', paddingVertical: Spacing.xxl },
+  emptyState: { alignItems: 'center', paddingVertical: 24 },
   emptyText: { fontSize: 16, fontWeight: '600', color: Colors.textSecondary, marginTop: Spacing.md },
   expenseRow: {
     flexDirection: 'row', alignItems: 'center', paddingVertical: Spacing.md,
@@ -462,15 +465,14 @@ const styles = StyleSheet.create({
   debtNames: { fontSize: 15, color: Colors.textPrimary, lineHeight: 22 },
   debtAmount: { fontSize: 17, fontWeight: '700', color: Colors.danger, fontVariant: ['tabular-nums'] },
   bottomActions: {
-    position: 'absolute', bottom: 0, left: 0, right: 0,
     flexDirection: 'row', gap: Spacing.sm,
     paddingHorizontal: Spacing.lg, paddingVertical: Spacing.md,
-    paddingBottom: 34, backgroundColor: Colors.surface,
+    paddingBottom: 12, backgroundColor: Colors.surface,
     borderTopWidth: 1, borderTopColor: Colors.border,
   },
   actionBtn: {
     flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
-    gap: Spacing.sm, backgroundColor: Colors.primary, borderRadius: BorderRadius.pill,
+    gap: Spacing.sm, backgroundColor: Colors.primary, borderRadius: BorderRadius.md,
     minHeight: 52,
   },
   actionBtnText: { fontSize: 15, fontWeight: '600', color: Colors.textInverse },
