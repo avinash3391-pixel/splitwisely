@@ -33,7 +33,7 @@ mongo_url = os.environ.get('MONGO_URL')
 if not mongo_url:
     mongo_url = 'mongodb://localhost:27017'  # Local development fallback
     
-client = AsyncIOMotorClient(mongo_url)
+client = AsyncIOMotorClient(mongo_url, tz_aware=True)
 
 db_name = os.environ.get('DB_NAME')
 if not db_name:
@@ -212,6 +212,25 @@ async def require_group(group_id: str, user: dict, owner: bool = False) -> dict:
         raise HTTPException(403, "Only the group owner can perform this action")
     return group
 
+def guest_aliases(group):
+    return {m["guest_id"]: m["user_id"] for m in group["members"] if m.get("guest_id")}
+
+
+def resolve_participants(row, aliases):
+    """Resolve historical participant IDs without rewriting original ledger entries."""
+    if not aliases:
+        return row
+    for key in ("paid_by", "from_user", "to_user"):
+        if row.get(key) in aliases:
+            row[key] = aliases[row[key]]
+    for field in ("payments", "splits"):
+        for part in row.get(field) or []:
+            part["user_id"] = aliases.get(part["user_id"], part["user_id"])
+    for item in row.get("receipt_items") or []:
+        item["participants"] = [aliases.get(uid, uid) for uid in item["participants"]]
+    return row
+
+
 async def require_expense(expense_id: str, user: dict, include_deleted: bool = False) -> dict:
     query = {"expense_id": expense_id}
     if not include_deleted:
@@ -219,8 +238,8 @@ async def require_expense(expense_id: str, user: dict, include_deleted: bool = F
     expense = await db.expenses.find_one(query, {"_id": 0})
     if not expense:
         raise HTTPException(404, "Expense not found")
-    await require_group(expense["group_id"], user)
-    return expense
+    group = await require_group(expense["group_id"], user)
+    return resolve_participants(expense, guest_aliases(group))
 
 def amount_units(value, currency: str = "USD", positive: bool = True) -> int:
     if not isinstance(currency,str) or currency not in {c["code"] for c in CURRENCIES}:
@@ -737,6 +756,8 @@ async def send_push(recipients: list, data: dict, idempotency_key: str = None) -
     """Persist an in-app notification and enqueue optional push delivery."""
     created = 0
     for uid in set(recipients):
+        if uid.startswith("guest_"):
+            continue
         nid = hashlib.sha256((idempotency_key + ":" + uid).encode()).hexdigest() if idempotency_key else uuid.uuid4().hex
         now = datetime.now(timezone.utc)
         record = {"notification_id": nid, "user_id": uid, "title": str(data["title"])[:120], "message": str(data["message"])[:1000],
@@ -819,8 +840,13 @@ async def send_payment_reminder(request: Request):
     recipients = {d["from_user"] for net in currencies.values() for d in simplify_debts(net) if d["to_user"] == user["user_id"]}
     if not recipients:
         return {"message": "No pending payments to remind", "reminders_sent": 0}
+    recipients = {uid for uid in recipients if not uid.startswith("guest_")}
+    if not recipients:
+        return {"message": "Invite your guests before sending payment reminders.", "reminders_sent": 0}
     count = await send_push(list(recipients), {"title": "Payment reminder", "message": f"{user['name']} reminded you about outstanding payments in '{group['name']}'", "action_url": f"/group/{group_id}"},
         idempotency_key=f"reminder:{group_id}:{user['user_id']}:{datetime.now(timezone.utc).strftime('%Y%m%d%H')}")
+    if count:
+        await add_activity("reminder_sent", group_id, f"{user['name']} requested payment", user["user_id"], user["name"])
     return {"message": f"{count} in-app reminders created; push delivery depends on device registration." if count else "These members were already reminded this hour.", "reminders_sent": count}
 
 # ─── USER ROUTES ──────────────────────────────────────────
@@ -1019,6 +1045,27 @@ async def get_group(group_id: str, request: Request):
     await require_group(group_id, user)
     return await get_group_response(group_id)
 
+@api_router.post("/groups/{group_id}/guests")
+async def add_guest(group_id: str, request: Request):
+    user = await get_current_user(request)
+    group = await require_group(group_id, user, owner=True)
+    if group.get("archived") or group.get("kind") == "friend":
+        raise HTTPException(409, "Guests require an active group")
+    raw = (await request.json()).get("name")
+    name = " ".join(raw.split()) if isinstance(raw, str) else ""
+    if not 1 <= len(name) <= 60:
+        raise HTTPException(400, "Enter a name up to 60 characters")
+    guest = {"user_id": "guest_" + uuid.uuid4().hex, "name": name, "email": "", "guest": True}
+    result = await db.groups.update_one(
+        {"group_id": group_id, "created_by": user["user_id"], "archived": {"$ne": True},
+         "members.name": {"$not": {"$regex": "^" + re.escape(name) + "$", "$options": "i"}}},
+        {"$push": {"members": guest}})
+    if not result.modified_count:
+        raise HTTPException(409, "Group changed or name already taken. Try a distinct name.")
+    await add_activity("member_added", group_id, f"{user['name']} added {name} as a guest", user["user_id"], user["name"])
+    return guest
+
+
 @api_router.post("/groups/{group_id}/members")
 async def add_group_member(group_id: str, request: Request):
     user = await get_current_user(request)
@@ -1126,10 +1173,12 @@ async def create_expense(data: ExpenseCreate, request: Request):
 
 @api_router.get("/expenses")
 async def list_expenses(group_id: str, request: Request, offset: int = 0, limit: int = 500):
-    await require_group(group_id, await get_current_user(request))
+    group = await require_group(group_id, await get_current_user(request))
     if offset < 0 or not 1 <= limit <= 500:
         raise HTTPException(400, "Invalid pagination")
-    return await db.expenses.find({"group_id": group_id, "deleted_at": {"$exists": False}}, {"_id": 0, "history": 0}).sort("created_at", -1).skip(offset).to_list(limit)
+    rows = await db.expenses.find({"group_id": group_id, "deleted_at": {"$exists": False}}, {"_id": 0, "history": 0}).sort("created_at", -1).skip(offset).to_list(limit)
+    aliases = guest_aliases(group)
+    return [resolve_participants(row, aliases) for row in rows]
 
 def expense_revision_filter(expense):
     return {"expense_id": expense["expense_id"], "revision": expense["revision"] if "revision" in expense else {"$exists": False}}
@@ -1140,8 +1189,10 @@ def expense_audit(expense, user, action):
 
 @api_router.get("/groups/{group_id}/deleted-expenses")
 async def list_deleted_expenses(group_id: str, request: Request):
-    await require_group(group_id, await get_current_user(request))
-    return await db.expenses.find({"group_id": group_id, "deleted_at": {"$exists": True}}, {"_id": 0, "history": 0}).sort("deleted_at", -1).to_list(500)
+    group = await require_group(group_id, await get_current_user(request))
+    rows = await db.expenses.find({"group_id": group_id, "deleted_at": {"$exists": True}}, {"_id": 0, "history": 0}).sort("deleted_at", -1).to_list(500)
+    aliases = guest_aliases(group)
+    return [resolve_participants(row, aliases) for row in rows]
 
 @api_router.get("/expenses/{expense_id}/history")
 async def get_expense_history(expense_id: str, request: Request):
@@ -1214,11 +1265,13 @@ async def create_settlement(data: SettlementCreate, request: Request):
 
 @api_router.get("/settlements")
 async def list_settlements(group_id: str, request: Request):
-    await require_group(group_id, await get_current_user(request))
+    group = await require_group(group_id, await get_current_user(request))
     settlements = await db.settlements.find(
         {"group_id": group_id}, {"_id": 0}
     ).sort("created_at", -1).to_list(500)
-    return settlements
+    rows = settlements
+    aliases = guest_aliases(group)
+    return [resolve_participants(row, aliases) for row in rows]
 
 # ─── ACTIVITY ROUTES ──────────────────────────────────────
 async def add_activity(activity_type: str, group_id: str, description: str, user_id: str, user_name: str):
@@ -1280,6 +1333,14 @@ async def compute_currency_balances(group_ids: List[str]) -> dict:
         units = ledger_cents(stl["amount"])
         add(stl["group_id"], currency, stl["from_user"], units)
         add(stl["group_id"], currency, stl["to_user"], -units)
+    pending = [gid for gid, currencies in nets.items()
+               if any(uid.startswith("guest_") for net in currencies.values() for uid in net)]
+    if pending:
+        async for group in db.groups.find({"group_id": {"$in": pending}}, {"group_id": 1, "members": 1}):
+            for old, new in guest_aliases(group).items():
+                for net in nets[group["group_id"]].values():
+                    if old in net:
+                        net[new] = net.get(new, 0) + net.pop(old)
     return {gid: {currency: {uid: units / 100 for uid, units in net.items()} for currency, net in currencies.items()} for gid, currencies in nets.items()}
 
 async def compute_net_balances(group_id: str, currency: str = "USD") -> Dict[str, float]:
@@ -1460,9 +1521,11 @@ async def get_spending_analytics(request: Request, days: int = 30, currency: Opt
         raise HTTPException(400, "Invalid date range")
     groups = await db.groups.find({"members.user_id": user["user_id"]}, {"_id": 0}).to_list(None)
     names = {g["group_id"]: g["name"] for g in groups}
+    aliases = {g["group_id"]: guest_aliases(g) for g in groups}
     cutoff = datetime.now(timezone.utc) - timedelta(days=days)
     by_currency = {}
     async for exp in db.expenses.find({"group_id": {"$in": list(names)}, "created_at": {"$gte": cutoff}, "deleted_at": {"$exists": False}}, {"_id": 0}):
+        resolve_participants(exp, aliases[exp["group_id"]])
         share = sum(ledger_cents(part["amount"]) for part in exp.get("splits", []) if part["user_id"] == user["user_id"])
         if share <= 0:
             continue
@@ -1677,6 +1740,8 @@ async def send_reminder(request: Request):
     due = next((d["amount"] for d in simplify_debts(balances) if d["from_user"] == to_user_id and d["to_user"] == user["user_id"]), 0)
     if not due or units > amount_units(due, currency):
         raise HTTPException(400, "Reminder must match an outstanding payment")
+    if to_user_id.startswith("guest_"):
+        raise HTTPException(409, "Invite this guest before requesting payment")
     amount = units_amount(units, currency)
     count = await send_push([to_user_id], {"title": "Payment reminder", "message": f"{user['name']} requested {currency} {amount:.2f} in '{group['name']}'", "action_url": "/group/" + group_id}, f"reminder:{group_id}:{user['user_id']}:{datetime.now(timezone.utc).strftime('%Y%m%d%H')}")
     if not count:
@@ -1685,6 +1750,7 @@ async def send_reminder(request: Request):
                 "to_name": next(m["name"] for m in group["members"] if m["user_id"] == to_user_id), "group_id": group_id, "amount": amount, "currency": currency,
                 "status": "in_app_created", "created_at": datetime.now(timezone.utc)}
     await db.reminders.insert_one(reminder)
+    await add_activity("reminder_sent", group_id, f"{user['name']} requested payment", user["user_id"], user["name"])
     return {k: v for k,v in reminder.items() if k != "_id"}
 
 @api_router.get("/reminders")
@@ -1765,6 +1831,7 @@ async def materialize_recurring(rec, now):
         raise HTTPException(404, "Group not found")
     if group.get("archived"): raise HTTPException(409,"Group is archived")
     member_ids = [m["user_id"] for m in group["members"] if not m.get("inactive")]
+    resolve_participants(rec, guest_aliases(group))
     if rec["paid_by"] not in member_ids:
         raise HTTPException(409, "Schedule payer is no longer a member")
     split_type = rec.get("split_type", "equal")
@@ -1815,7 +1882,9 @@ async def list_recurring_expenses(request: Request, group_id: Optional[str] = No
         query = {"group_id": {"$in": [g["group_id"] for g in groups]}}
 
     recurring = await db.recurring_expenses.find(query, {"_id": 0}).to_list(100)
-    return recurring
+    aliases = {g["group_id"]: guest_aliases(g) async for g in db.groups.find(
+        {"group_id": {"$in": list({r["group_id"] for r in recurring})}}, {"group_id": 1, "members": 1})}
+    return [resolve_participants(r, aliases.get(r["group_id"])) for r in recurring]
 
 @api_router.delete("/recurring-expenses/{recurring_id}")
 async def delete_recurring(recurring_id: str, request: Request):
@@ -1840,8 +1909,9 @@ async def trigger_recurring(recurring_id: str, request: Request):
 async def search_expenses(request: Request, q: str = "", category: str = "", min_amount: float = 0, max_amount: float = 1000000000, currency: str = "", group_id: str = "", start_date: str = "", end_date: str = "", offset: int = 0, limit: int = 100):
     user = await get_current_user(request)
     groups = await db.groups.find(
-        {"members.user_id": user["user_id"]}, {"group_id": 1, "name": 1, "_id": 0}
+        {"members.user_id": user["user_id"]}, {"group_id": 1, "name": 1, "members": 1, "_id": 0}
     ).to_list(None)
+    aliases = {g["group_id"]: guest_aliases(g) for g in groups}
     group_ids = [g["group_id"] for g in groups]
     group_map = {g["group_id"]: g["name"] for g in groups}
 
@@ -1875,12 +1945,13 @@ async def search_expenses(request: Request, q: str = "", category: str = "", min
 
     expenses = await db.expenses.find(query, {"_id": 0, "history": 0}).sort([("created_at",-1),("expense_id",1)]).skip(offset).to_list(limit)
     for exp in expenses:
+        resolve_participants(exp, aliases[exp["group_id"]])
         exp["group_name"] = group_map.get(exp["group_id"], "Unknown")
     return expenses
 
 # ─── GROUP INVITE LINKS ──────────────────────────────────
 @api_router.post("/groups/{group_id}/invite-link")
-async def create_invite_link(group_id: str, request: Request):
+async def create_invite_link(group_id: str, request: Request, guest_id: Optional[str] = None):
     user = await get_current_user(request)
     authorized = await require_group(group_id, user)
     if authorized.get("archived"): raise HTTPException(409,"Group is archived")
@@ -1890,14 +1961,20 @@ async def create_invite_link(group_id: str, request: Request):
     if not group:
         raise HTTPException(status_code=404, detail="Group not found")
 
-    invite_code = f"inv_{uuid.uuid4().hex[:16]}"
+    if guest_id is not None:
+        if group["created_by"] != user["user_id"]:
+            raise HTTPException(403, "Only the owner can invite a guest")
+        if not any(m.get("guest") and m["user_id"] == guest_id for m in group["members"]):
+            raise HTTPException(409, "Guest is unavailable")
+    invite_code = "inv_" + (uuid.uuid4().hex if guest_id else uuid.uuid4().hex[:16])
     await db.group_invites.insert_one({
         "invite_code": invite_code,
         "group_id": group_id,
         "group_name": group["name"],
         "created_by": user["user_id"],
         "uses": 0,
-        "max_uses": 50,
+        "max_uses": 1 if guest_id else 50,
+        "guest_id": guest_id,
         "active": True,
         "expires_at": datetime.now(timezone.utc) + timedelta(days=7),
         "created_at": datetime.now(timezone.utc)
@@ -1905,14 +1982,26 @@ async def create_invite_link(group_id: str, request: Request):
     return {"invite_code": invite_code, "group_name": group["name"]}
 
 @api_router.get("/groups/invite/{invite_code}")
-async def preview_invite(invite_code: str):
+async def preview_invite(invite_code: str, request: Request):
     invite = await db.group_invites.find_one({"invite_code": invite_code, "active": True, "expires_at": {"$gt": datetime.now(timezone.utc)}, "$expr": {"$lt": ["$uses", "$max_uses"]}}, {"_id": 0})
     if not invite:
         raise HTTPException(404, "Invalid or expired invitation")
-    group = await db.groups.find_one({"group_id": invite["group_id"],"archived":{"$ne":True}}, {"name": 1, "_id": 0})
+    group = await db.groups.find_one({"group_id": invite["group_id"],"archived":{"$ne":True}}, {"name": 1, "members": 1, "_id": 0})
     if not group:
         raise HTTPException(404, "Invalid or expired invitation")
-    return {"group_name": group["name"], "expires_at": invite["expires_at"]}
+    preview = {"group_name": group["name"], "expires_at": invite["expires_at"]}
+    if request.headers.get("Authorization"):
+        user = await get_current_user(request)
+        members = group["members"]
+        preview["inviter"] = next((m["name"] for m in members if m["user_id"] == invite["created_by"]), None)
+        preview["already_joined"] = any(m["user_id"] == user["user_id"] for m in members)
+        preview["members"] = [{"name": m["name"], "guest": bool(m.get("guest"))} for m in members if not m.get("inactive")]
+        if invite.get("guest_id"):
+            guest = next((m for m in members if m.get("guest") and m["user_id"] == invite["guest_id"]), None)
+            if not guest:
+                raise HTTPException(409, "This guest has already joined or was removed")
+            preview["guest_name"] = guest["name"]
+    return preview
 
 @api_router.post("/groups/join/{invite_code}")
 async def join_via_invite(invite_code: str, request: Request):
@@ -1937,7 +2026,17 @@ async def join_via_invite(invite_code: str, request: Request):
     if not reserved.modified_count:
         raise HTTPException(409, "Invite expired or usage limit reached")
     try:
-        joined = await db.groups.update_one({"group_id": invite["group_id"], "archived":{"$ne":True}, "members.user_id": {"$ne": user["user_id"]}}, {"$push": {"members": new_member}})
+        condition = {"group_id": invite["group_id"], "archived": {"$ne": True},
+                     "members.user_id": {"$ne": user["user_id"]}}
+        if invite.get("guest_id"):
+            guest_id = invite["guest_id"]
+            condition.update({"created_by": invite["created_by"],
+                              "members": {"$elemMatch": {"user_id": guest_id, "guest": True}}})
+            new_member["guest_id"] = guest_id
+            joined = await db.groups.update_one(condition, {"$set": {"members.$[guest]": new_member}},
+                                                array_filters=[{"guest.user_id": guest_id, "guest.guest": True}])
+        else:
+            joined = await db.groups.update_one(condition, {"$push": {"members": new_member}})
     except Exception:
         await db.group_invites.update_one({"invite_code": invite_code}, {"$inc": {"uses": -1}})
         raise
@@ -2067,6 +2166,9 @@ async def export_group_summary(group_id: str, request: Request, format: str = "j
     names = {m["user_id"]: m["name"] for m in group["members"]}
     expenses = await db.expenses.find({"group_id": group_id, "deleted_at": {"$exists": False}}, {"_id": 0, "history": 0}).to_list(None)
     settlements = await db.settlements.find({"group_id": group_id}, {"_id": 0}).to_list(None)
+    aliases = guest_aliases(group)
+    for row in expenses + settlements:
+        resolve_participants(row, aliases)
     rows = [{"date": str(e["created_at"]), "description": e["description"], "amount": e["amount"], "currency": e.get("currency", "USD"), "category": e.get("category", "Others"), "paid_by": names.get(e["paid_by"], "Unknown")} for e in expenses]
     if format == "csv":
         stream = io.StringIO()

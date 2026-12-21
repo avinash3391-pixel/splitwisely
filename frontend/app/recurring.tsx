@@ -1,15 +1,16 @@
+import {Alert} from '../src/utils/dialog';
 import {useUiStyles, type Palette} from '../src/context/AppearanceContext';
 import React, { useState, useEffect } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, ScrollView,
-  TextInput, Alert, ActivityIndicator, Share, KeyboardAvoidingView, Platform
+  TextInput, ActivityIndicator, KeyboardAvoidingView, Platform
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { useAuth } from '../src/context/AuthContext';
 import CurrencyPicker from '../src/components/CurrencyPicker';
 import { api } from '../src/utils/api';
-import { Colors, Spacing, BorderRadius, Shadows } from '../src/utils/colors';
+import { Spacing, BorderRadius, Shadows } from '../src/utils/colors';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Group } from '../src/types';
 
@@ -32,7 +33,7 @@ export default function RecurringExpenseScreen() {
   const [amount, setAmount] = useState('');
   const [currency, setCurrency] = useState(user?.default_currency || 'USD');
   const [startDate, setStartDate] = useState('');
-  const [category, setCategory] = useState('Others');
+  const [category] = useState('Others');
   const [frequency, setFrequency] = useState('monthly');
   const [loading, setLoading] = useState(false);
   const [recurringList, setRecurringList] = useState<any[]>([]);
@@ -47,7 +48,7 @@ export default function RecurringExpenseScreen() {
     try {
       const data = await api.get('/api/groups');
       setGroups(data);
-      if (!selectedGroupId && data.length > 0) setSelectedGroupId(data[0].group_id);
+      if (data.length) setSelectedGroupId(current=>current||data[0].group_id);
     } catch (e) {
       console.error(e);
     }
@@ -62,7 +63,7 @@ export default function RecurringExpenseScreen() {
     }
   };
 
-  const selectedGroup = groups.find(g => g.group_id === selectedGroupId);
+
 
   const handleCreate = async () => {
     if (!description.trim() || !amount || parseFloat(amount) <= 0) {
@@ -87,7 +88,7 @@ export default function RecurringExpenseScreen() {
       setStartDate('');
       fetchRecurring();
       Alert.alert('Success', 'Recurring expense created!');
-    } catch (e) {
+    } catch {
       Alert.alert('Error', 'Failed to create recurring expense');
     } finally {
       setLoading(false);
@@ -99,7 +100,7 @@ export default function RecurringExpenseScreen() {
       await api.post(`/api/recurring-expenses/${recurringId}/trigger`, {});
       fetchRecurring();
       Alert.alert('Success', 'Due expense recorded!');
-    } catch (e) {
+    } catch {
       Alert.alert('Error', 'Failed to trigger recurring expense');
     }
   };
@@ -115,15 +116,6 @@ export default function RecurringExpenseScreen() {
         }
       }
     ]);
-  };
-
-  const getFrequencyIcon = (freq: string) => {
-    switch (freq) {
-      case 'weekly': return 'calendar';
-      case 'monthly': return 'calendar';
-      case 'yearly': return 'calendar';
-      default: return 'repeat';
-    }
   };
 
   return (

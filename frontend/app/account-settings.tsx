@@ -1,11 +1,11 @@
+import {Alert} from '../src/utils/dialog';
 import {useUiStyles, type Palette} from '../src/context/AppearanceContext';
-import React,{useState,useEffect} from 'react';
-import {View,Text,TextInput,TouchableOpacity,ScrollView,Switch,Alert,StyleSheet,Platform,Share} from 'react-native';
+import React,{useState} from 'react';
+import {View,Text,TextInput,TouchableOpacity,ScrollView,Switch,StyleSheet} from 'react-native';
 import {SafeAreaView} from 'react-native-safe-area-context';
 import {useRouter} from 'expo-router';
 import {useAuth} from '../src/context/AuthContext';
 import {api} from '../src/utils/api';
-import {Colors} from '../src/utils/colors';
 import {clearOffline,pendingExpenses} from '../src/utils/offline';
 import {exportFile} from '../src/utils/exportFile';
 export default function AccountSettings(){
@@ -15,7 +15,7 @@ export default function AccountSettings(){
   async function run(work:()=>Promise<void>){if(busy)return;setBusy(true);try{await work();}catch(e:any){Alert.alert('Unable to continue',e.message);}finally{setBusy(false);}}
   return <SafeAreaView style={st.page}><ScrollView contentContainerStyle={st.body}>
     <TouchableOpacity onPress={()=>router.back()}><Text style={st.link}>Back</Text></TouchableOpacity><Text style={st.title}>Privacy & preferences</Text>
-    <View style={st.card}><Text style={st.heading}>Push notifications</Text><Switch value={push} onValueChange={setPush}/><Text style={st.muted}>In-app activity remains available when device alerts are disabled.</Text></View>
+    <View style={st.card}><Text style={st.heading}>Push notifications</Text><Switch accessibilityLabel="Push notifications" value={push} onValueChange={setPush}/><Text style={st.muted}>In-app activity remains available when device alerts are disabled.</Text></View>
     <View style={st.card}><Text style={st.heading}>Default split method</Text>{['equal','percentage','shares','exact'].map(v=><TouchableOpacity key={v} onPress={()=>setSplit(v)}><Text style={[st.link,{paddingVertical:8}]}>{split===v?'✓ ':''}{v}</Text></TouchableOpacity>)}</View>
     <View style={st.card}><Text style={st.heading}>UPI payment address</Text><TextInput value={upi} onChangeText={setUpi} autoCapitalize="none" autoCorrect={false} placeholder="name@bank" style={st.input}/><Text style={st.muted}>Shared with group members for external payment. Splitwisely does not verify payment success.</Text></View>
     <TouchableOpacity disabled={busy} style={st.button} onPress={()=>run(async()=>{await api.put('/api/account/preferences',{push_enabled:push,default_split:split,upi_id:upi});await refreshUser();Alert.alert('Preferences saved');})}><Text style={st.btnText}>Save preferences</Text></TouchableOpacity>

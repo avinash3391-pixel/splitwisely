@@ -1,24 +1,18 @@
+import {Alert} from '../../src/utils/dialog';
 import {useUiStyles, useAppearance, type Palette} from '../../src/context/AppearanceContext';
 import React, { useState } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, ScrollView,
-  TextInput, Alert, ActivityIndicator, Image
+  TextInput, ActivityIndicator, Image
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { useAuth } from '../../src/context/AuthContext';
 import CurrencyPicker from '../../src/components/CurrencyPicker';
 import { api } from '../../src/utils/api';
-import { Colors, Spacing, BorderRadius, Shadows, getAvatarColor } from '../../src/utils/colors';
+import { Spacing, BorderRadius, Shadows, getAvatarColor } from '../../src/utils/colors';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
-
-const CURRENCIES = [
-  { code: 'USD', symbol: '$' }, { code: 'EUR', symbol: '€' },
-  { code: 'GBP', symbol: '£' }, { code: 'INR', symbol: '₹' },
-  { code: 'JPY', symbol: '¥' }, { code: 'CAD', symbol: 'C$' },
-  { code: 'AUD', symbol: 'A$' },
-];
 
 export default function ProfileScreen() {
   const {Colors,styles}=useUiStyles(makeStyles);
@@ -38,7 +32,7 @@ export default function ProfileScreen() {
       await refreshUser();
       setEditing(false);
       Alert.alert('Success', 'Profile updated');
-    } catch (e) {
+    } catch {
       Alert.alert('Error', 'Failed to update profile');
     } finally {
       setSaving(false);
@@ -237,7 +231,7 @@ const makeStyles=(Colors:Palette)=>StyleSheet.create({
     backgroundColor: Colors.primary, justifyContent: 'center', alignItems: 'center',
   },
   avatarImage: { width: 100, height: 100, borderRadius: 50 },
-  avatarText: { fontSize: 40, fontWeight: '800', color: Colors.textInverse },
+  avatarText: { fontSize: 40, fontWeight: '800', color: '#10271F' },
   avatarOverlay: {
     position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
     backgroundColor: 'rgba(0,0,0,0.5)', borderRadius: 50,

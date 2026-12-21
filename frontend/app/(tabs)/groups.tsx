@@ -1,17 +1,18 @@
+import {Alert} from '../../src/utils/dialog';
 import ScreenState from '../../src/components/ScreenState';
 import {useUiStyles, type Palette} from '../../src/context/AppearanceContext';
 import {MotionTouchable as TouchableOpacity} from '../../src/components/Motion';
 import React, { useState, useCallback } from 'react';
 import {
   View, Text,  StyleSheet, ScrollView,
-  ActivityIndicator, RefreshControl, TextInput, Alert, Modal
+  ActivityIndicator, RefreshControl, TextInput, Modal
 } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import {useAuth} from '../../src/context/AuthContext';
 import {cacheGroups,cachedGroups} from '../../src/utils/offline';
 import { api } from '../../src/utils/api';
-import { Colors, Spacing, BorderRadius, Shadows, getAvatarColor, getInitials } from '../../src/utils/colors';
+import { Spacing, BorderRadius, Shadows, getAvatarColor, getInitials } from '../../src/utils/colors';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Group } from '../../src/types';
 import ContactPicker from '../../src/components/ContactPicker';
@@ -43,14 +44,14 @@ export default function GroupsScreen() {
       if(user)void cacheGroups(user.user_id,data.filter((g:Group)=>!g.archived)).catch(()=>{});
       setGroups(data.filter((group: Group) => group.kind !== 'friend'));
       setFetchError(false);
-    } catch (e) {
+    } catch {
       setFetchError(true);
       if(user){const cached=await cachedGroups(user.user_id).catch(()=>[]);setGroups(cached.filter(g=>g.kind!=='friend'));}
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [user?.user_id]);
+  }, [user]);
 
   useFocusEffect(
     useCallback(() => {
@@ -89,7 +90,7 @@ export default function GroupsScreen() {
       setNewGroupName('');
       setMembersToAdd([]);
       fetchGroups();
-    } catch (e) {
+    } catch {
       Alert.alert('Error', 'Failed to create group');
     } finally {
       setCreating(false);
@@ -119,9 +120,13 @@ export default function GroupsScreen() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); fetchGroups(); }} tintColor={Colors.primary} />}
       >
         <View style={styles.header}>
-          <Text style={styles.title}>Groups</Text>
+          <Text style={[styles.title,{flex:1}]}>Groups</Text>
+          <TouchableOpacity testID="overview-btn" accessibilityRole="button" accessibilityLabel="Open overview"
+            style={{minHeight:44,paddingHorizontal:14,justifyContent:'center'}} onPress={()=>router.push('/(tabs)/overview')}>
+            <Text style={{color:Colors.primary,fontWeight:'700'}}>Overview</Text>
+          </TouchableOpacity>
           <TouchableOpacity
-            testID="create-group-btn"
+            accessibilityRole="button" accessibilityLabel="Create group" testID="create-group-btn"
             style={styles.addBtn}
             onPress={() => setShowCreate(true)}
             activeOpacity={0.7}
@@ -326,7 +331,7 @@ const makeStyles=(Colors:Palette)=>StyleSheet.create({
     width: 40, height: 40, borderRadius: 20,
     justifyContent: 'center', alignItems: 'center', marginRight: Spacing.md,
   },
-  memberAvatarText: { fontSize: 14, fontWeight: '700', color: Colors.textInverse },
+  memberAvatarText: { fontSize: 14, fontWeight: '700', color: '#10271F' },
   memberInfo: { flex: 1 },
   memberName: { fontSize: 15, fontWeight: '600', color: Colors.textPrimary },
   memberIdentifier: { fontSize: 13, color: Colors.textSecondary, marginTop: 2 },

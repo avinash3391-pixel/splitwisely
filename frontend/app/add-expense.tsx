@@ -1,9 +1,10 @@
+import {Alert} from '../src/utils/dialog';
 import {useUiStyles, type Palette} from '../src/context/AppearanceContext';
 import {MotionTouchable as TouchableOpacity} from '../src/components/Motion';
 import React, { useState, useEffect } from 'react';
 import {
   View, Text,  StyleSheet, ScrollView,
-  TextInput, Alert, ActivityIndicator, KeyboardAvoidingView, Platform
+  TextInput, ActivityIndicator, KeyboardAvoidingView, Platform
 } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
@@ -12,7 +13,7 @@ import ReceiptItems,{allocateItems} from '../src/components/ReceiptItems';
 import {takeReceiptDraft,type ReceiptItem} from '../src/utils/receiptDraft';
 import {cacheGroups,cachedGroups,saveExpense,operationId} from '../src/utils/offline';
 import { api } from '../src/utils/api';
-import { Colors, Spacing, BorderRadius, Shadows } from '../src/utils/colors';
+import { Spacing, BorderRadius } from '../src/utils/colors';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Group } from '../src/types';
 
@@ -35,7 +36,7 @@ export default function AddExpenseScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ groupId?: string; groupName?: string; prefillAmount?: string; prefillDescription?: string; prefillCategory?: string; prefillCurrency?: string; editId?: string }>();
 
-  const [saveId,setSaveId]=useState(operationId);
+  const [saveId]=useState(operationId);
   const [items,setItems]=useState<ReceiptItem[]>([]);
   const [itemized,setItemized]=useState(false);
   const [fxQuoteId,setFxQuoteId]=useState('');
@@ -65,7 +66,7 @@ export default function AddExpenseScreen() {
   useEffect(()=>{
     const draft=!params.editId?takeReceiptDraft():null;
     if(draft){setDescription(draft.description);setAmount(draft.amount);setCurrency(draft.currency);setCategory(draft.category);setItems(draft.items);setItemized(draft.items.length>0);if(draft.date)setExpenseDate(draft.date);if(draft.fxQuoteId)setFxQuoteId(draft.fxQuoteId);}
-    void fetchGroups();
+
     api.get('/api/currencies').then((rows:any[])=>setCurrencyRows(rows.map(r=>r.code))).catch(()=>{});
     if(params.editId)api.get('/api/expenses/'+params.editId).then(e=>{
       setSelectedGroupId(e.group_id);setDescription(e.description);setAmount(String(e.amount));setCurrency(e.currency);setCategory(e.category);setNotes(e.notes||'');setPaidBy(e.paid_by);setRevision(e.revision||0);setExpenseDate(e.expense_date||e.created_at.slice(0,10));setSplitType(e.split_type);
@@ -76,19 +77,22 @@ export default function AddExpenseScreen() {
     }).catch(e=>Alert.alert('Unable to edit expense',e.message));
   },[params.editId]);
 
-  const fetchGroups = async () => {
-    try {
-      const data = await api.get('/api/groups');
-      const active=data.filter((g:Group)=>!g.archived);
-      setGroups(active);
-      if(user)void cacheGroups(user.user_id,active).catch(()=>{});
-      if (!params.editId && !selectedGroupId && active.length > 0) {
-        setSelectedGroupId(active[0].group_id);
+  useEffect(()=>{
+    async function fetchGroups() {
+      try {
+        const data = await api.get('/api/groups');
+        const active=data.filter((g:Group)=>!g.archived);
+        setGroups(active);
+        if(user)void cacheGroups(user.user_id,active).catch(()=>{});
+        if (!params.editId && active.length > 0) {
+          setSelectedGroupId(current=>current||active[0].group_id);
+        }
+      } catch {
+        if(user&&!params.editId){const cached=await cachedGroups(user.user_id).catch(()=>[]);setGroups(cached);if(cached.length)setSelectedGroupId(current=>current||cached[0].group_id);}
       }
-    } catch (e) {
-      if(user&&!params.editId){const cached=await cachedGroups(user.user_id).catch(()=>[]);setGroups(cached);if(!selectedGroupId&&cached.length)setSelectedGroupId(cached[0].group_id);}
     }
-  };
+    void fetchGroups();
+  },[params.editId,user]);
 
   const selectedGroup = groups.find(g => g.group_id === selectedGroupId);
   useEffect(()=>{if(originalParticipants&&selectedGroup){setExcluded(selectedGroup.members.filter(m=>!originalParticipants.includes(m.user_id)).map(m=>m.user_id));setOriginalParticipants(null);}},[originalParticipants,selectedGroup]);
@@ -257,7 +261,7 @@ export default function AddExpenseScreen() {
           {selectedGroup && (
             <View style={styles.field}>
               <Text style={styles.fieldLabel}>PAID BY</Text>
-              <TouchableOpacity accessibilityRole="switch" accessibilityState={{checked: multiPayer}} onPress={() => setMultiPayer(v=>!v)} style={{paddingVertical:10}}>
+              <TouchableOpacity accessibilityRole="switch" aria-checked={multiPayer} accessibilityState={{checked: multiPayer}} onPress={() => setMultiPayer(v=>!v)} style={{paddingVertical:10}}>
                 <Text style={{color:Colors.primaryDark,fontWeight:'700'}}>{multiPayer ? '✓ Multiple payers · Tap for single payer' : 'Split payment between multiple payers'}</Text>
               </TouchableOpacity>
               {multiPayer ? selectedGroup.members.filter(m=>!m.inactive).map(m => <View key={m.user_id} style={styles.splitInputRow}>
@@ -306,7 +310,7 @@ export default function AddExpenseScreen() {
 
           {!itemized && selectedGroup && <View style={styles.field}>
             <Text style={styles.fieldLabel}>SPLIT BETWEEN</Text>
-            {selectedGroup.members.filter(m=>!m.inactive).map(m => <TouchableOpacity key={m.user_id} accessibilityRole="checkbox" accessibilityState={{checked: !excluded.includes(m.user_id)}} onPress={()=>setExcluded(old=>old.includes(m.user_id)?old.filter(x=>x!==m.user_id):[...old,m.user_id])} style={styles.splitInputRow}>
+            {selectedGroup.members.filter(m=>!m.inactive).map(m => <TouchableOpacity key={m.user_id} accessibilityRole="checkbox" aria-checked={!excluded.includes(m.user_id)} accessibilityState={{checked: !excluded.includes(m.user_id)}} onPress={()=>setExcluded(old=>old.includes(m.user_id)?old.filter(x=>x!==m.user_id):[...old,m.user_id])} style={styles.splitInputRow}>
               <Text style={styles.splitMemberName}>{m.user_id === user?.user_id ? 'You' : m.name}</Text><Feather name={excluded.includes(m.user_id)?'square':'check-square'} size={22} color={Colors.primaryDark}/>
             </TouchableOpacity>)}
           </View>}

@@ -8,7 +8,7 @@ import {
 import { useRouter, useFocusEffect } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { api } from '../src/utils/api';
-import { Colors, Spacing, BorderRadius, Shadows } from '../src/utils/colors';
+import { Spacing, BorderRadius, Shadows } from '../src/utils/colors';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 const money = (amount: number, code: string) => {
@@ -74,7 +74,7 @@ export default function AnalyticsScreen() {
   );
 
   const formatMonth = (month: string) => {
-    const [y, m] = month.split('-');
+    const [, m] = month.split('-');
     const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     return months[parseInt(m) - 1] || m;
   };

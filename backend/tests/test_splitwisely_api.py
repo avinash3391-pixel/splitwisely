@@ -18,7 +18,7 @@ def get_backend_url():
         pass
     return ''
 
-BASE_URL = get_backend_url().rstrip('/')
+BASE_URL = (os.getenv('SPLITWISELY_TEST_URL') or get_backend_url()).rstrip('/')
 
 @pytest.fixture
 def api_client():
@@ -106,7 +106,8 @@ class TestAuth:
             "password": "newpassword",
             "name": "Duplicate User"
         })
-        assert response.status_code == 400
+        assert response.status_code == 409
+        assert "already registered" in response.json()["detail"]
         print("✓ Duplicate email rejected")
     
     def test_login_success(self, api_client, test_user):

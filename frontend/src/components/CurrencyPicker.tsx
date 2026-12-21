@@ -3,7 +3,6 @@ import React,{useEffect,useState} from 'react';
 import {View,Text,TextInput,ScrollView,StyleSheet} from 'react-native';
 import {MotionTouchable} from './Motion';
 import {api} from '../utils/api';
-import {Colors} from '../utils/colors';
 type Currency={code:string;name:string;symbol:string;minor_units:number};
 const fallback=['INR','USD','EUR','GBP','JPY','AUD','CAD','CHF','CNY','SGD','AED','BRL','MXN','KRW','THB'].map(code=>({code,name:code,symbol:code,minor_units:['JPY','KRW'].includes(code)?0:2}));
 export default function CurrencyPicker({value,onChange,testPrefix='currency'}:{value:string;onChange:(v:string)=>void;testPrefix?:string}){

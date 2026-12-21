@@ -11,7 +11,7 @@ import { Feather } from '@expo/vector-icons';
 import { useAuth } from '../../src/context/AuthContext';
 import { api } from '../../src/utils/api';
 import { pendingExpenses } from '../../src/utils/offline';
-import { Colors, Spacing, BorderRadius, Shadows, getAvatarColor, getInitials } from '../../src/utils/colors';
+import { Spacing, BorderRadius, Shadows, getAvatarColor, getInitials } from '../../src/utils/colors';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { UserBalance, Activity } from '../../src/types';
 

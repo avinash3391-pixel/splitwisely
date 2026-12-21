@@ -12,6 +12,8 @@ name: Sign in, create an expense and confirm its history
 - hideKeyboard
 - tapOn:
     id: login-submit-button
+- tapOn:
+    id: overview-btn
 - extendedWaitUntil:
     visible:
       id: quick-add-expense-btn

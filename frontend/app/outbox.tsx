@@ -1,16 +1,16 @@
+import {Alert} from '../src/utils/dialog';
 import {useUiStyles, type Palette} from '../src/context/AppearanceContext';
 import React,{useState,useCallback} from 'react';
-import {Text,View,TouchableOpacity,ScrollView,StyleSheet,Alert,ActivityIndicator} from 'react-native';
+import {Text,View,TouchableOpacity,ScrollView,StyleSheet,ActivityIndicator} from 'react-native';
 import {SafeAreaView} from 'react-native-safe-area-context';
 import {useRouter,useFocusEffect} from 'expo-router';
 import {useAuth} from '../src/context/AuthContext';
 import {pendingExpenses,syncExpenses,discardExpense} from '../src/utils/offline';
-import {Colors} from '../src/utils/colors';
 export default function Outbox(){
   const {Colors,styles:st}=useUiStyles(makeStyles);
   const {user}=useAuth(),router=useRouter();
   const [rows,setRows]=useState<any[]>([]),[busy,setBusy]=useState(false);
-  const load=useCallback(async()=>{if(user)setRows(await pendingExpenses(user.user_id));},[user?.user_id]);
+  const load=useCallback(async()=>{if(user)setRows(await pendingExpenses(user.user_id));},[user]);
   useFocusEffect(useCallback(()=>{void load().catch(e=>Alert.alert('Offline storage error',e.message));},[load]));
   async function sync(){if(!user||busy)return;setBusy(true);try{setRows(await syncExpenses(user.user_id));}catch(e:any){Alert.alert('Sync failed',e.message);}finally{setBusy(false);}}
   return <SafeAreaView style={st.page}><ScrollView contentContainerStyle={st.body}>

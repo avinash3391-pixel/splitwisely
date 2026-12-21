@@ -18,7 +18,7 @@ def get_backend_url():
         pass
     return ''
 
-BASE_URL = get_backend_url().rstrip('/')
+BASE_URL = (os.getenv('SPLITWISELY_TEST_URL') or get_backend_url()).rstrip('/')
 
 @pytest.fixture
 def api_client():
@@ -548,18 +548,14 @@ class TestExpenseComments:
         print(f"✓ Empty comment text rejected")
     
     def test_get_comments_for_nonexistent_expense(self, api_client, auth_headers):
-        """Test GET comments for non-existent expense returns empty list"""
+        """Missing expenses must not expose a comment thread"""
         response = api_client.get(
             f"{BASE_URL}/api/expenses/exp_nonexistent/comments",
             headers=auth_headers
         )
-        assert response.status_code == 200
-        comments = response.json()
-        assert isinstance(comments, list)
-        assert len(comments) == 0
-        
-        print(f"✓ Non-existent expense returns empty comments")
-    
+        assert response.status_code == 404
+        assert response.json()["detail"] == "Expense not found"
+
     def test_multiple_comments_ordering(self, api_client, auth_headers, test_group_with_expense):
         """Test comments are returned in chronological order"""
         expense = test_group_with_expense["expense"]

@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform, AppState } from 'react-native';
-import { syncExpenses, clearOffline } from '../utils/offline';
+import { syncExpenses } from '../utils/offline';
 import * as Notifications from 'expo-notifications';
 import Constants from 'expo-constants';
 import { api, ApiError } from '../utils/api';
@@ -88,7 +88,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const subscription=AppState.addEventListener('change',sync);
     const timer=setInterval(sync,30000);
     return()=>{stopped=true;subscription.remove();clearInterval(timer);};
-  },[user?.user_id]);
+  },[user]);
 
   const login = async (token: string, userData: User) => {
     await setSessionToken(token);

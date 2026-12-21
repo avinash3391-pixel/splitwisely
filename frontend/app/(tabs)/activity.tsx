@@ -7,7 +7,7 @@ import {
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { api } from '../../src/utils/api';
-import { Colors, Spacing } from '../../src/utils/colors';
+import { Spacing } from '../../src/utils/colors';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Activity } from '../../src/types';
 
@@ -45,6 +45,7 @@ export default function ActivityScreen() {
       case 'expense_deleted': return 'minus-circle';
       case 'settlement': return 'check-circle';
       case 'group_created': return 'users';
+      case 'reminder_sent': return 'bell';
       case 'member_added': return 'user-plus';
       default: return 'edit';
     }
@@ -54,7 +55,7 @@ export default function ActivityScreen() {
     switch (type) {
       case 'expense_added': return Colors.success;
       case 'expense_deleted': return Colors.danger;
-      case 'settlement': return '#6B4C9A';
+      case 'settlement': return Colors.purple;
       case 'group_created': return Colors.primary;
       default: return Colors.secondary;
     }

@@ -1,5 +1,5 @@
 import React,{createContext,useContext,useEffect,useMemo,useState} from 'react';
-import {useColorScheme} from 'react-native';
+import {Platform,useColorScheme} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {Colors as LightColors} from '../utils/colors';
 
@@ -17,9 +17,12 @@ const KEY='splitwisely.appearance.v1';
 const Context=createContext({Colors:LightColors,dark:false,preference:'system' as AppearancePreference,setPreference:(_v:AppearancePreference)=>{}});
 export function AppearanceProvider({children}:{children:React.ReactNode}){
   const scheme=useColorScheme();
+  // Hydrate static HTML with its original palette before applying the browser preference.
+  const [ready,setReady]=useState(Platform.OS!=='web');
+  useEffect(()=>{setReady(true);},[]);
   const [preference,setValue]=useState<AppearancePreference>('system');
   useEffect(()=>{let live=true;AsyncStorage.getItem(KEY).then(v=>{if(live&&(v==='system'||v==='light'||v==='dark'))setValue(v);}).catch(()=>{});return()=>{live=false;};},[]);
-  const dark=preference==='dark'||(preference==='system'&&scheme==='dark');
+  const dark=ready && (preference==='dark'||(preference==='system'&&scheme==='dark'));
   const value=useMemo(()=>({Colors:dark?DarkColors:LightColors,dark,preference,setPreference:(v:AppearancePreference)=>{setValue(v);void AsyncStorage.setItem(KEY,v).catch(()=>{});}}),[dark,preference]);
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

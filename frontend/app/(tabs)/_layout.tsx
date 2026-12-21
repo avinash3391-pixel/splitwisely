@@ -1,9 +1,9 @@
 import {useUiStyles, type Palette} from '../../src/context/AppearanceContext';
-import { Tabs, useRootNavigationState, useRouter, useSegments } from 'expo-router';
+import { Tabs, Redirect } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
-import { Colors, getAvatarColor, getInitials } from '../../src/utils/colors';
+import { getAvatarColor, getInitials } from '../../src/utils/colors';
 import { useAuth } from '../../src/context/AuthContext';
-import { useEffect, useRef } from 'react';
+
 import { View, ActivityIndicator, StyleSheet, Text } from 'react-native';
 import {useReducedMotion} from '../../src/components/Motion';
 
@@ -11,29 +11,7 @@ export default function TabLayout() {
   const {Colors,styles}=useUiStyles(makeStyles);
   const { user, loading } = useAuth();
   const reduced=useReducedMotion();
-  const router = useRouter();
-  const segments = useSegments();
-  const navigationState = useRootNavigationState();
-  const hasRedirected = useRef(false);
-
-  useEffect(() => {
-    // Wait for navigation to be ready
-    if (!navigationState?.key) return;
-    
-    // Redirect to login when user logs out
-    if (!loading && !user && !hasRedirected.current) {
-      hasRedirected.current = true;
-      // Navigate to login screen
-      router.replace('/');
-    }
-    
-    // Reset flag when user logs back in
-    if (user) {
-      hasRedirected.current = false;
-    }
-  }, [user, loading, navigationState?.key]);
-
-  // Show loading while auth state is being determined OR when user just logged out
+  if (!loading && !user) return <Redirect href="/" />;
   if (loading || !user) {
     return (
       <View style={styles.loading}>
@@ -67,15 +45,7 @@ export default function TabLayout() {
         },
       }}
     >
-      <Tabs.Screen
-        name="index"
-        options={{
-          title: 'Home',
-          tabBarIcon: ({ color }) => (
-            <Feather name="home" size={22} color={color} />
-          ),
-        }}
-      />
+      <Tabs.Screen name="overview" options={{href:null}} />
       <Tabs.Screen
         name="groups"
         options={{

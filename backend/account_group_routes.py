@@ -124,6 +124,8 @@ def install(s):
         if group.get("kind")=="friend" or member_id==group["created_by"]:
             raise HTTPException(409,"Transfer ownership first; private ledgers cannot remove participants")
         if member_id not in {m["user_id"] for m in group["members"]}: raise HTTPException(404,"Member not found")
+        if member_id in s.guest_aliases(group).values():
+            raise HTTPException(409, "Claimed guest memberships must be retained for ledger history")
         # Financial history remains visible to its participants. Refuse removal if referenced.
         if await s.db.expenses.find_one({"group_id":group_id,"$or":[{"paid_by":member_id},{"payments.user_id":member_id},{"splits.user_id":member_id}]}) or await s.db.settlements.find_one({"group_id":group_id,"$or":[{"from_user":member_id},{"to_user":member_id}]}) or await s.db.recurring_expenses.find_one({"group_id":group_id,"$or":[{"paid_by":member_id},{"splits.user_id":member_id}]}):
             raise HTTPException(409,"Member has financial history; archive the group instead")
@@ -149,6 +151,7 @@ def install(s):
         if not row: raise HTTPException(404,"Payment not found")
         group=await s.require_group(row["group_id"],user)
         if group.get("archived"): raise HTTPException(409,"Group is archived")
+        s.resolve_participants(row, s.guest_aliases(group))
         if user["user_id"] not in {row["from_user"],row["to_user"]}: raise HTTPException(403,"Only payment participants can void a payment")
         body=await request.json()
         reason=str(body.get("reason","")).strip()

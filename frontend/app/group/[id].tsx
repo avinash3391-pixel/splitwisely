@@ -1,17 +1,19 @@
+import {Alert} from '../../src/utils/dialog';
+import GuestPanel from '../../src/components/GuestPanel';
 import ScreenState from '../../src/components/ScreenState';
 import {useUiStyles, type Palette} from '../../src/context/AppearanceContext';
 import {MotionTouchable as TouchableOpacity} from '../../src/components/Motion';
 import React, { useState, useCallback } from 'react';
 import {
   View, Text,  StyleSheet, ScrollView,
-  ActivityIndicator, RefreshControl, Alert, Share, Platform
+  ActivityIndicator, RefreshControl, Share, Platform
 } from 'react-native';
 import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { useAuth } from '../../src/context/AuthContext';
 import { api } from '../../src/utils/api';
 import { inviteUrl } from '../../src/utils/invites';
-import { Colors, Spacing, BorderRadius, Shadows, getCurrencySymbol } from '../../src/utils/colors';
+import { Spacing, BorderRadius, Shadows } from '../../src/utils/colors';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Group, Expense } from '../../src/types';
 
@@ -57,7 +59,7 @@ export default function GroupDetailScreen() {
       } else {
         await Share.share({ message: shareText, title: `${summary.group_name} Summary` });
       }
-    } catch (e) {
+    } catch {
       Alert.alert('Error', 'Failed to export summary');
     } finally {
       setExporting(false);
@@ -78,7 +80,7 @@ export default function GroupDetailScreen() {
       } else {
         await Share.share({ message });
       }
-    } catch (e) {
+    } catch {
       Alert.alert('Error', 'Failed to create invite link');
     }
   };
@@ -120,7 +122,7 @@ export default function GroupDetailScreen() {
           try {
             await api.delete(`/api/expenses/${expenseId}`);
             fetchData();
-          } catch (e) {
+          } catch {
             Alert.alert('Error', 'Failed to delete');
           }
         }
@@ -146,7 +148,7 @@ export default function GroupDetailScreen() {
     return (
       <SafeAreaView style={styles.container}>
         <View style={styles.loadingContainer}>
-          <ScreenState kind="error" title="Group unavailable" message="The item may be unavailable or your connection may have failed." actionLabel="Retry" onAction={fetchData}/><TouchableOpacity accessibilityRole="button" onPress={()=>router.back()} style={{padding:14}}><Text style={{color:Colors.primary,fontWeight:'600'}}>Go back</Text></TouchableOpacity>
+          <ScreenState kind="error" title="Group unavailable" message="The item may be unavailable or your connection may have failed." actionLabel="Retry" onAction={fetchData}/><TouchableOpacity accessibilityRole="button" onPress={()=>router.canGoBack()?router.back():router.replace('/(tabs)/groups')} style={{padding:14}}><Text style={{color:Colors.primary,fontWeight:'600'}}>Go back</Text></TouchableOpacity>
         </View>
       </SafeAreaView>
     );
@@ -166,7 +168,7 @@ export default function GroupDetailScreen() {
       >
         {/* Header */}
         <View style={styles.header}>
-          <TouchableOpacity testID="back-btn" onPress={() => router.back()} style={styles.backBtn}>
+          <TouchableOpacity testID="back-btn" onPress={() => router.canGoBack()?router.back():router.replace('/(tabs)/groups')} style={styles.backBtn}>
             <Feather name="arrow-left" size={24} color={Colors.textPrimary} />
           </TouchableOpacity>
           <View style={styles.headerInfo}>
@@ -203,6 +205,7 @@ export default function GroupDetailScreen() {
           ))}
         </ScrollView>
 
+        {group.kind !== "friend" && !group.archived && group.created_by === user?.user_id && <GuestPanel key={group.group_id} group={group} refresh={fetchData}/>}
         {/* Group Actions */}
         <View style={styles.groupActionsRow}>
           {group.kind !== 'friend' && <TouchableOpacity

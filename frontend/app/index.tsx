@@ -1,15 +1,16 @@
+import {Alert} from '../src/utils/dialog';
 import {useUiStyles, type Palette} from '../src/context/AppearanceContext';
 import React, { useState, useEffect, useRef } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet,
-  KeyboardAvoidingView, Platform, ActivityIndicator, Alert, ScrollView
+  KeyboardAvoidingView, Platform, ActivityIndicator, ScrollView
 } from 'react-native';
 import { useRouter, useRootNavigationState } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { useAuth } from '../src/context/AuthContext';
 import { api } from '../src/utils/api';
 import { postLoginRoute } from '../src/utils/invites';
-import { Colors, Spacing, BorderRadius } from '../src/utils/colors';
+import { Spacing, BorderRadius } from '../src/utils/colors';
 import * as Linking from 'expo-linking';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -40,7 +41,7 @@ export default function LoginScreen() {
     if (!user) {
       hasNavigated.current = false;
     }
-  }, [user, navigationState?.key]);
+  }, [user, navigationState?.key, router]);
 
   const [googleAvailable,setGoogleAvailable]=useState(false);
   const [googlePoll,setGooglePoll]=useState('');
@@ -52,7 +53,6 @@ export default function LoginScreen() {
       if(data.status==='pending'){Alert.alert('Google sign-in','Complete sign-in in the browser, then tap Finish.');return;}
       setGooglePoll('');
       await login(data.token,{user_id:data.user_id,email:data.email,name:data.name});
-      router.replace(await postLoginRoute() as any);
     }catch(e:any){setGooglePoll('');Alert.alert('Google sign-in failed',e.message);}
     finally{setLoading(false);}
   }
@@ -65,7 +65,6 @@ export default function LoginScreen() {
     try {
       const data = await api.post('/api/auth/login', { email, password });
       await login(data.token, { user_id: data.user_id, email: data.email, name: data.name });
-      router.replace(await postLoginRoute() as any);
     } catch (e: any) {
       Alert.alert('Sign in failed', e.message || 'Invalid email or password');
     } finally {
@@ -135,7 +134,7 @@ export default function LoginScreen() {
                 secureTextEntry={!showPassword}
               />
               <TouchableOpacity
-                testID="toggle-password-btn"
+                accessibilityRole="button" accessibilityLabel={showPassword?'Hide password':'Show password'} testID="toggle-password-btn"
                 onPress={() => setShowPassword(!showPassword)}
                 style={styles.eyeBtn}
               >
@@ -173,7 +172,7 @@ export default function LoginScreen() {
             <TouchableOpacity
               testID="phone-login-button"
               style={styles.phoneBtn}
-              onPress={() => router.push('/phone-login')}
+              onPress={() => router.replace('/phone-login')}
               disabled={loading}
               activeOpacity={0.7}
             >
@@ -185,10 +184,10 @@ export default function LoginScreen() {
           <TouchableOpacity
             testID="go-to-signup-btn"
             style={styles.switchAuth}
-            onPress={() => router.push('/signup')}
+            onPress={() => router.replace('/signup')}
           >
             <Text style={styles.switchText}>
-              Don't have an account? <Text style={styles.switchTextBold}>Sign Up</Text>
+              Don’t have an account? <Text style={styles.switchTextBold}>Sign Up</Text>
             </Text>
           </TouchableOpacity>
         </ScrollView>

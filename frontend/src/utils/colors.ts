@@ -11,7 +11,7 @@ export const Colors = {
   primaryLight: '#E3F2EA',
   
   // Secondary Colors
-  secondary: '#64736C',
+  secondary: '#56685F',
   
   // Jewel Tones for avatars and accents
   teal: '#1CC29F',
@@ -34,7 +34,7 @@ export const Colors = {
   
   // Text Colors
   textPrimary: '#182822',
-  textSecondary: '#64736C',
+  textSecondary: '#56685F',
   textTertiary: '#AEAEB2',
   textInverse: '#FFFFFF',
   
@@ -44,15 +44,10 @@ export const Colors = {
 };
 
 // Avatar colors array for random assignment
+// The initials use dark ink in both themes.
 export const AvatarColors = [
-  '#1CC29F', // Teal
-  '#FF6B6B', // Coral
-  '#9B59B6', // Purple
-  '#3498DB', // Blue
-  '#F39C12', // Orange
-  '#E91E63', // Pink
-  '#5C6BC0', // Indigo
-  '#26A69A', // Cyan
+  '#78D9C1', '#FFAAA3', '#D6B6EF', '#99CCF1',
+  '#FBC579', '#FFAFD0', '#B7BFF7', '#82D1C9',
 ];
 
 export const Spacing = {

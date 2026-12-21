@@ -1,7 +1,6 @@
 import {useUiStyles, type Palette} from '../context/AppearanceContext';
 import React from 'react';
 import {View,Text,TextInput,TouchableOpacity,StyleSheet} from 'react-native';
-import {Colors} from '../utils/colors';
 import type {ReceiptItem} from '../utils/receiptDraft';
 import type {GroupMember} from '../types';
 export function minorScale(currency:string){try{return 10**new Intl.NumberFormat('en',{style:'currency',currency}).resolvedOptions().maximumFractionDigits!;}catch{return 100;}}

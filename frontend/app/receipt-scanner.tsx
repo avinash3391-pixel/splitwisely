@@ -1,8 +1,9 @@
+import {Alert} from '../src/utils/dialog';
 import {useUiStyles, type Palette} from '../src/context/AppearanceContext';
 import React, { useState } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, ScrollView,
-  Alert, ActivityIndicator, Image
+  ActivityIndicator, Image
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
@@ -10,7 +11,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { useAuth } from '../src/context/AuthContext';
 import {storeReceiptDraft} from '../src/utils/receiptDraft';
 import { api } from '../src/utils/api';
-import { Colors, Spacing, BorderRadius, Shadows } from '../src/utils/colors';
+import { Spacing, BorderRadius, Shadows } from '../src/utils/colors';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 export default function ReceiptScannerScreen() {

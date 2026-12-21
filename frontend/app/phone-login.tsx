@@ -1,15 +1,16 @@
+import {Alert} from '../src/utils/dialog';
 import {useUiStyles, type Palette} from '../src/context/AppearanceContext';
 import React, { useState, useRef } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet,
-  KeyboardAvoidingView, Platform, ActivityIndicator, Alert, ScrollView
+  KeyboardAvoidingView, Platform, ActivityIndicator, ScrollView
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { useAuth } from '../src/context/AuthContext';
 import { api } from '../src/utils/api';
 import { postLoginRoute } from '../src/utils/invites';
-import { Colors, Spacing, BorderRadius } from '../src/utils/colors';
+import { Spacing, BorderRadius } from '../src/utils/colors';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 const COUNTRY_CODES = [
@@ -115,7 +116,7 @@ export default function PhoneLoginScreen() {
       >
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
           {/* Back Button */}
-          <TouchableOpacity style={styles.backBtn} onPress={() => router.back()}>
+          <TouchableOpacity style={styles.backBtn} onPress={() => router.replace('/')}>
             <Feather name="arrow-left" size={24} color={Colors.textPrimary} />
           </TouchableOpacity>
 
@@ -227,7 +228,7 @@ export default function PhoneLoginScreen() {
                   handleSendOTP();
                 }}
               >
-                <Text style={styles.resendText}>Didn't receive code? Resend</Text>
+                <Text style={styles.resendText}>Didn’t receive code? Resend</Text>
               </TouchableOpacity>
 
               <TouchableOpacity

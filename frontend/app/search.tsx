@@ -7,8 +7,8 @@ import {
 import { useRouter, useFocusEffect } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { api } from '../src/utils/api';
-import { useAuth } from '../src/context/AuthContext';
-import { Colors, Spacing, BorderRadius, Shadows } from '../src/utils/colors';
+
+import { Spacing, BorderRadius, Shadows } from '../src/utils/colors';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 const CATEGORIES = [
@@ -31,7 +31,7 @@ interface SearchExpense {
 export default function SearchScreen() {
   const {Colors,styles}=useUiStyles(makeStyles);
   const router = useRouter();
-  const { user } = useAuth();
+
   const [query, setQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [results, setResults] = useState<SearchExpense[]>([]);
@@ -57,11 +57,9 @@ export default function SearchScreen() {
     }
   }, [query, selectedCategory,currency,start,end,min,max,results.length]);
 
-  useFocusEffect(
-    useCallback(() => {
-      if (searched) handleSearch();
-    }, [])
-  );
+  const refresh = React.useRef(()=>{});
+  React.useEffect(()=>{refresh.current=()=>{if(searched) void handleSearch();};},[searched,handleSearch]);
+  useFocusEffect(useCallback(()=>{refresh.current();}, []));
 
   const formatDate = (dateStr: string) => {
     return new Date(dateStr).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });

@@ -18,7 +18,7 @@ def get_backend_url():
         pass
     return ''
 
-BASE_URL = get_backend_url().rstrip('/')
+BASE_URL = (os.getenv('SPLITWISELY_TEST_URL') or get_backend_url()).rstrip('/')
 
 @pytest.fixture
 def api_client():
@@ -381,7 +381,7 @@ class TestReminders:
         assert data["to_user"] == to_user["user_id"]
         assert data["group_id"] == group["group_id"]
         assert data["amount"] == 50.00
-        assert data["status"] == "sent"
+        assert data["status"] == "in_app_created"
         assert "created_at" in data
         
         print(f"✓ Reminder created: ${data['amount']} to {data['to_name']}")
@@ -390,7 +390,7 @@ class TestReminders:
         """Test GET /api/reminders returns user's reminders"""
         # First create a reminder
         group = test_group_with_expense["group"]
-        to_user = group["members"][0]
+        to_user = next(m for m in group["members"] if m["user_id"] != group["created_by"])
         
         create_response = api_client.post(
             f"{BASE_URL}/api/reminders",
@@ -426,7 +426,7 @@ class TestReminders:
     def test_reminder_creates_activity(self, api_client, auth_headers, test_group_with_expense):
         """Test reminder creation adds activity to group"""
         group = test_group_with_expense["group"]
-        to_user = group["members"][0]
+        to_user = next(m for m in group["members"] if m["user_id"] != group["created_by"])
         
         # Create reminder
         api_client.post(

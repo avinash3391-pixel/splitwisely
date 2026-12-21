@@ -5,7 +5,6 @@ import {SafeAreaView} from 'react-native-safe-area-context';
 import {useRouter,useFocusEffect} from 'expo-router';
 import {Feather} from '@expo/vector-icons';
 import {api} from '../src/utils/api';
-import {Colors} from '../src/utils/colors';
 type Notice={notification_id:string;title:string;message:string;created_at:string;read_at:string|null;action_url:string};
 export default function NotificationsScreen(){
   const {Colors,styles}=useUiStyles(makeStyles);
@@ -22,7 +21,7 @@ export default function NotificationsScreen(){
     <View style={styles.header}><TouchableOpacity accessibilityLabel="Back" onPress={()=>router.back()}><Feather name="arrow-left" size={24} color={Colors.textPrimary}/></TouchableOpacity><Text style={styles.title}>Notifications</Text><TouchableOpacity onPress={readAll}><Text style={styles.link}>Read all</Text></TouchableOpacity></View>
     <ScrollView contentContainerStyle={styles.body} refreshControl={<RefreshControl refreshing={loading} onRefresh={load}/>}>
       {error?<Text style={{color:Colors.danger}}>{error}</Text>:null}
-      {!loading&&!rows.length?<Text style={styles.muted}>You're all caught up.</Text>:null}
+      {!loading&&!rows.length?<Text style={styles.muted}>You’re all caught up.</Text>:null}
       {rows.map(n=><TouchableOpacity key={n.notification_id} accessibilityRole="button" onPress={()=>read(n)} style={[styles.card,!n.read_at&&{borderLeftColor:Colors.primaryDark,borderLeftWidth:4}]}>
         <Text style={styles.name}>{!n.read_at?'● ':''}{n.title}</Text><Text style={styles.message}>{n.message}</Text><Text style={styles.muted}>{new Date(n.created_at).toLocaleString()}</Text>
       </TouchableOpacity>)}

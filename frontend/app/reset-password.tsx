@@ -1,10 +1,10 @@
+import {Alert} from '../src/utils/dialog';
 import {useUiStyles, type Palette} from '../src/context/AppearanceContext';
 import React,{useState} from 'react';
-import {View,Text,TextInput,TouchableOpacity,ActivityIndicator,StyleSheet,ScrollView,Alert} from 'react-native';
+import {Text,TextInput,TouchableOpacity,ActivityIndicator,StyleSheet,ScrollView} from 'react-native';
 import {SafeAreaView} from 'react-native-safe-area-context';
 import {useRouter} from 'expo-router';
 import {api} from '../src/utils/api';
-import {Colors} from '../src/utils/colors';
 export default function ResetPassword(){
   const {Colors,styles}=useUiStyles(makeStyles);
   const router=useRouter();

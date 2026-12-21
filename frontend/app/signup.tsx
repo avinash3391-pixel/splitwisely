@@ -1,15 +1,16 @@
+import {Alert} from '../src/utils/dialog';
 import {useUiStyles, type Palette} from '../src/context/AppearanceContext';
 import React, { useState } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet,
-  KeyboardAvoidingView, Platform, ActivityIndicator, Alert, ScrollView
+  KeyboardAvoidingView, Platform, ActivityIndicator, ScrollView
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { useAuth } from '../src/context/AuthContext';
 import { api } from '../src/utils/api';
 import { postLoginRoute } from '../src/utils/invites';
-import { Colors, Spacing, BorderRadius } from '../src/utils/colors';
+import { Spacing, BorderRadius } from '../src/utils/colors';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 export default function SignupScreen() {
@@ -46,7 +47,7 @@ export default function SignupScreen() {
         <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
           <TouchableOpacity
             testID="back-to-login-btn"
-            onPress={() => router.back()}
+            onPress={() => router.replace('/')}
             style={styles.backBtn}
           >
             <Feather name="arrow-left" size={24} color={Colors.textPrimary} />
@@ -122,7 +123,7 @@ export default function SignupScreen() {
           <TouchableOpacity
             testID="go-to-login-btn"
             style={styles.switchAuth}
-            onPress={() => router.back()}
+            onPress={() => router.replace('/')}
           >
             <Text style={styles.switchText}>
               Already have an account? <Text style={styles.switchTextBold}>Sign In</Text>

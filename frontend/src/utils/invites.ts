@@ -4,7 +4,7 @@ import * as Linking from 'expo-linking';
 
 const KEY = 'pending_group_invite';
 export function parseInvite(value: string): string | null {
-  const match = value.trim().match(/(?:^|[/?=&])(?:inv_[a-f0-9]{16})(?=$|[&#/])/i);
+  const match = value.trim().match(/(?:^|[/?=&])(?:inv_[a-f0-9]{16}(?:[a-f0-9]{16})?)(?=$|[&#/])/i);
   return match ? match[0].replace(/^[/?=&]/, '').toLowerCase() : null;
 }
 export async function rememberInvite(code: string) {
@@ -15,7 +15,7 @@ export async function clearInvite() {
 }
 export async function postLoginRoute(): Promise<string> {
   const code = parseInvite((await AsyncStorage.getItem(KEY)) || '');
-  return code ? '/join?code=' + encodeURIComponent(code) : '/(tabs)';
+  return code ? '/join?code=' + encodeURIComponent(code) : '/(tabs)/groups';
 }
 export function inviteUrl(code: string): string {
   const base = process.env.EXPO_PUBLIC_APP_URL?.replace(/\/+$/, '');

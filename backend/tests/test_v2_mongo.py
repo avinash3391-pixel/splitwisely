@@ -11,7 +11,7 @@ import server
 @pytest.mark.asyncio
 @pytest.mark.skipif(os.getenv("RUN_MONGO_TESTS") != "true", reason="Requires explicit Mongo integration opt-in")
 async def test_multi_user_expense_invite_friend_and_recurring_workflows(monkeypatch):
-    connection = AsyncIOMotorClient(os.getenv("MONGO_URL", "mongodb://localhost:27017"), serverSelectionTimeoutMS=10000)
+    connection = AsyncIOMotorClient(os.getenv("MONGO_URL", "mongodb://localhost:27017"), serverSelectionTimeoutMS=10000, tz_aware=True)
     database_name = "splitwisely_ci_" + uuid.uuid4().hex
     monkeypatch.setattr(server, "db", connection[database_name])
     monkeypatch.setenv("RUN_RECURRING_WORKER", "false")
@@ -143,6 +143,31 @@ async def test_multi_user_expense_invite_friend_and_recurring_workflows(monkeypa
             fx=await req("POST","/expenses",at,fx_payload)
             assert fx["fx_conversion"]["amount"]==10 and fx["fx_conversion"]["rate"]=="80"
             await req("PUT",f"/expenses/{fx['expense_id']}",at,{"amount":900},expected=400)
+            trip = (await req("POST", "/groups", at, {"name": "Weekend"}))["group_id"]
+            path = "/groups/" + trip
+            guest = (await req("POST", path + "/guests", at, {"name": "Sam"}))["user_id"]
+            await req("POST", path + "/guests", at, {"name": " sam "}, expected=409)
+            cake = await req("POST", "/expenses", at, {
+                "group_id": trip, "description": "Cake", "amount": 175, "currency": "INR",
+                "paid_by": aid, "splits": [{"user_id": aid}, {"user_id": guest}]})
+            assert (await req("POST", "/send-reminder", at, {"group_id": trip}))["reminders_sent"] == 0
+            assert not await server.db.notifications.find_one({"user_id": guest})
+            link = path + "/invite-link?guest_id=" + guest
+            code = (await req("POST", link, at, {}))["invite_code"]
+            public = (await req("POST", path + "/invite-link", at, {}))["invite_code"]
+            await req("POST", "/groups/join/" + public, ct, {"guest_id": guest})
+            await req("POST", link, ct, {}, expected=403)
+            assert "members" not in await req("GET", "/groups/invite/" + code)
+            assert (await req("GET", "/groups/invite/" + code, bt))["guest_name"] == "Sam"
+            await req("POST", "/groups/join/" + code, bt, {})
+            await req("POST", "/groups/join/" + code, bt, {})
+            await req("GET", "/groups/invite/" + code, bt, expected=404)
+            details = await req("GET", "/expenses/" + cake["expense_id"], bt)
+            assert {r["user_id"] for r in details["splits"]} == {aid, bid}
+            assert len((await req("GET", path, bt))["members"]) == 3
+            debt = (await req("GET", path + "/balances", bt))["simplified_debts"][0]
+            assert debt["from_user"] == bid and debt["amount"] == 87.5
+            await req("DELETE", path + "/members/" + bid, at, expected=409)
             from audit_database import audit
             assert (await audit(server.db))["status"]=="passed"
             from migrate_v2 import migrate

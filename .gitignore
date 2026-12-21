@@ -94,3 +94,6 @@ android-sdk/ -e
 credentials.json
 *.key
 .credentials
+
+# Local Expo transformer cache
+frontend/.metro-cache/

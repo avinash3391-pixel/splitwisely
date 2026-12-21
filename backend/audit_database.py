@@ -21,11 +21,12 @@ async def audit(db):
         ids=[m["user_id"] for m in g.get("members",[])]
         if len(ids)!=len(set(ids)): flag("duplicate_member",gid)
         if g.get("created_by") not in ids: flag("missing_owner",gid)
-        if set(ids)-users: flag("unknown_group_member",gid)
+        if any(m["user_id"] not in users and not (m.get("guest") and m["user_id"].startswith("guest_")) for m in g["members"]): flag("unknown_group_member",gid)
     async for e in db.expenses.find({},{"history":0}):
         eid=e["expense_id"]
         g=groups.get(e["group_id"])
         if not g: flag("orphan_expense",eid); continue
+        s.resolve_participants(e, s.guest_aliases(g))
         ids={m["user_id"] for m in g["members"]}
         try:
             amount=s.amount_units(e["amount"],e.get("currency","USD"))
@@ -41,6 +42,7 @@ async def audit(db):
         if not g: flag("orphan_payment",pid); continue
         try:
             ids={m["user_id"] for m in g["members"]}
+            s.resolve_participants(p, s.guest_aliases(g))
             if p["from_user"]==p["to_user"] or not {p["from_user"],p["to_user"]}.issubset(ids): raise ValueError()
             s.amount_units(p["amount"],p["currency"])
         except Exception: flag("invalid_payment",pid)

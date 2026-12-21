@@ -1,7 +1,8 @@
 import { useEffect } from 'react';
 import { Platform } from 'react-native';
 import {useReducedMotion} from '../src/components/Motion';
-import { Stack, useRouter } from 'expo-router';
+import Head from 'expo-router/head';
+import { Stack, useRouter, usePathname } from 'expo-router';
 import { AuthProvider } from '../src/context/AuthContext';
 import { StatusBar } from 'expo-status-bar';
 import { AppearanceProvider, useAppearance } from '../src/context/AppearanceContext';
@@ -39,6 +40,8 @@ function RootNavigation() {
   const base=dark?DarkTheme:DefaultTheme;
   const navigationTheme={...base,colors:{...base.colors,background:Colors.background,card:Colors.surface,text:Colors.textPrimary,border:Colors.border,primary:Colors.primary}};
   const router = useRouter();
+  const path = usePathname();
+  const title = (path.split('/')[1] || 'Sign in').replace('friends-tab','friends').replace(/-/g,' ');
   const reduced=useReducedMotion();
 
   useEffect(() => {
@@ -50,7 +53,7 @@ function RootNavigation() {
         const data = response.notification.request.content.data || {};
         const url = (data.deeplink || data.action_url) as string;
         if (!url) return;
-        url.startsWith('http') ? Linking.openURL(url) : router.push(url as any);
+        if (url.startsWith('http')) void Linking.openURL(url); else router.push(url as any);
       }
     );
 
@@ -60,7 +63,7 @@ function RootNavigation() {
       const data = response.notification.request.content.data || {};
       const url = (data.deeplink || data.action_url) as string;
       if (url) {
-        url.startsWith('http') ? Linking.openURL(url) : router.push(url as any);
+        if (url.startsWith('http')) void Linking.openURL(url); else router.push(url as any);
       }
     });
 
@@ -79,11 +82,12 @@ function RootNavigation() {
     return () => {
       tapSub.remove();
     };
-  }, []);
+  }, [router]);
 
   return (
     <ThemeProvider value={navigationTheme}>
     <AuthProvider>
+      {Platform.OS==='web' && <Head><title>{title.charAt(0).toUpperCase()+title.slice(1)+' | Splitwisely'}</title></Head>}
       <StatusBar style={dark?"light":"dark"} />
       <Stack screenOptions={{ headerShown: false, animation: reduced?'none':'default', gestureEnabled:true, statusBarStyle:dark?'light':'dark', contentStyle:{backgroundColor:Colors.background} }}>
         <Stack.Screen name="index" />

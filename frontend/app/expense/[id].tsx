@@ -1,16 +1,17 @@
+import {Alert} from '../../src/utils/dialog';
 import ScreenState from '../../src/components/ScreenState';
 import {useUiStyles, type Palette} from '../../src/context/AppearanceContext';
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useCallback } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, ScrollView,
-  ActivityIndicator, Alert, TextInput, KeyboardAvoidingView, Platform, Image
+  ActivityIndicator, TextInput, KeyboardAvoidingView, Platform, Image
 } from 'react-native';
 import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { Feather } from '@expo/vector-icons';
 import { useAuth } from '../../src/context/AuthContext';
 import { api } from '../../src/utils/api';
-import { Colors, Spacing, BorderRadius, Shadows } from '../../src/utils/colors';
+import { Spacing, BorderRadius, Shadows } from '../../src/utils/colors';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 const CATEGORY_ICONS: Record<string, string> = {
@@ -36,6 +37,7 @@ interface ExpenseDetail {
   split_type: string;
   splits: { user_id: string; amount: number; name: string }[];
   notes: string;
+  expense_date?: string;
   created_at: string;
 }
 
@@ -60,9 +62,8 @@ export default function ExpenseDetailScreen() {
   const [newComment, setNewComment] = useState('');
   const [addingComment, setAddingComment] = useState(false);
 
-  useFocusEffect(useCallback(()=>{void fetchExpense();},[id]));
 
-  const fetchExpense = async () => {
+  const fetchExpense = useCallback(async () => {
     try {
       const [data, cmts, revisions] = await Promise.all([
         api.get(`/api/expenses/${id}`),
@@ -83,7 +84,8 @@ export default function ExpenseDetailScreen() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [id]);
+  useFocusEffect(useCallback(()=>{void fetchExpense();},[fetchExpense]));
 
   const handleSave = async () => {
     if (!editDesc.trim() || !editAmount || parseFloat(editAmount) <= 0) {
@@ -102,7 +104,7 @@ export default function ExpenseDetailScreen() {
       });
       await fetchExpense();
       setEditing(false);
-    } catch (e) {
+    } catch {
       Alert.alert('Error', 'Failed to update expense');
     } finally {
       setSaving(false);
@@ -129,7 +131,7 @@ export default function ExpenseDetailScreen() {
           try {
             await api.delete(`/api/expenses/${id}`);
             router.back();
-          } catch (e) {
+          } catch {
             Alert.alert('Error', 'Failed to delete');
           }
         }
@@ -163,6 +165,11 @@ export default function ExpenseDetailScreen() {
     );
   }
 
+  const myShare = expense.splits.find(s=>s.user_id===user?.user_id)?.amount ?? 0;
+  const paid = expense.payments?.length
+    ? expense.payments.find(p=>p.user_id===user?.user_id)?.amount ?? 0
+    : expense.paid_by===user?.user_id ? expense.amount : 0;
+  const net = Math.round(paid*100)-Math.round(myShare*100);
   return (
     <SafeAreaView style={styles.container}>
       <KeyboardAvoidingView
@@ -170,7 +177,7 @@ export default function ExpenseDetailScreen() {
         style={{ flex: 1 }}
       >
         <View style={styles.header}>
-          <TouchableOpacity testID="back-from-expense" onPress={() => router.back()}>
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel="Go back" style={{width:44,height:44,alignItems:"center",justifyContent:"center"}} testID="back-from-expense" onPress={() => router.back()}>
             <Feather name="arrow-left" size={24} color={Colors.textPrimary} />
           </TouchableOpacity>
           <Text style={styles.headerTitle}>Expense Detail</Text>
@@ -181,7 +188,7 @@ export default function ExpenseDetailScreen() {
               )}
             </TouchableOpacity>
           ) : (
-            <TouchableOpacity testID="edit-expense-btn" onPress={() => router.push({pathname:'/add-expense',params:{editId:id}})}>
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Edit expense" style={{width:44,height:44,alignItems:"center",justifyContent:"center"}} testID="edit-expense-btn" onPress={() => router.push({pathname:'/add-expense',params:{editId:id}})}>
               <Feather name="edit-2" size={20} color={Colors.textPrimary} />
             </TouchableOpacity>
           )}
@@ -227,6 +234,12 @@ export default function ExpenseDetailScreen() {
             )}
           </View>
 
+          <View style={{backgroundColor:net<0?Colors.dangerLight:Colors.successLight,padding:16,borderRadius:16,marginBottom:12,gap:6}}>
+            <Text style={{fontWeight:'700',fontSize:17,color:net<0?Colors.danger:Colors.success}}>
+              {net===0?'No net balance on this expense':(net>0?'You lent ':'You borrowed ')+expense.currency+' '+(Math.abs(net)/100).toFixed(2)}
+            </Text>
+            <Text style={{color:Colors.textPrimary}}>You paid {paid.toFixed(2)} · Your share {myShare.toFixed(2)}</Text>
+          </View>
           {/* Info Cards */}
           <View style={styles.infoCard}>
             <View style={styles.infoRow}>
@@ -245,7 +258,7 @@ export default function ExpenseDetailScreen() {
             </View>
             <View style={styles.infoRow}>
               <Text style={styles.infoLabel}>Date</Text>
-              <Text style={styles.infoValue}>{formatDate(expense.created_at)}</Text>
+              <Text style={styles.infoValue}>{formatDate(expense.expense_date ? expense.expense_date+'T12:00:00' : expense.created_at)}</Text>
             </View>
           </View>
 
@@ -321,7 +334,7 @@ export default function ExpenseDetailScreen() {
                 onChangeText={setNewComment}
               />
               <TouchableOpacity
-                testID="send-comment-btn"
+                accessibilityRole="button" accessibilityLabel="Send comment" testID="send-comment-btn"
                 style={styles.sendCommentBtn}
                 onPress={async () => {
                   if (!newComment.trim()) return;
@@ -331,13 +344,13 @@ export default function ExpenseDetailScreen() {
                     setNewComment('');
                     const cmts = await api.get(`/api/expenses/${id}/comments`);
                     setComments(cmts);
-                  } catch (e) {
-                    console.error(e);
+                  } catch {
+                    Alert.alert('Could not update comments', 'Refresh the expense to check whether the comment was saved.');
                   } finally {
                     setAddingComment(false);
                   }
                 }}
-                disabled={addingComment}
+                disabled={addingComment || !newComment.trim()}
               >
                 {addingComment ? (
                   <ActivityIndicator size="small" color={Colors.textInverse} />
@@ -411,7 +424,7 @@ const makeStyles=(Colors:Palette)=>StyleSheet.create({
     paddingVertical: Spacing.sm, borderBottomWidth: 1, borderBottomColor: Colors.border,
   },
   infoLabel: { fontSize: 14, color: Colors.textSecondary },
-  infoValue: { fontSize: 15, fontWeight: '600', color: Colors.textPrimary },
+  infoValue: { flex:1,marginLeft:8,textAlign:'right',fontSize: 15, fontWeight: '600', color: Colors.textPrimary },
   section: { marginBottom: Spacing.lg },
   sectionTitle: {
     fontSize: 12, fontWeight: '600', color: Colors.textSecondary,
@@ -428,7 +441,7 @@ const makeStyles=(Colors:Palette)=>StyleSheet.create({
   },
   splitAvatarText: { fontSize: 14, fontWeight: '700', color: Colors.textPrimary },
   splitName: { flex: 1, fontSize: 15, fontWeight: '500', color: Colors.textPrimary },
-  splitAmount: { fontSize: 15, fontWeight: '700', color: Colors.textPrimary, fontVariant: ['tabular-nums'] },
+  splitAmount: { maxWidth:'48%',marginLeft:8,fontSize: 15, fontWeight: '700', color: Colors.textPrimary, fontVariant: ['tabular-nums'] },
   notesInput: {
     backgroundColor: Colors.surface, borderRadius: BorderRadius.md,
     borderWidth: 1, borderColor: Colors.border, padding: Spacing.md,

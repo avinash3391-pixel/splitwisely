@@ -1,9 +1,10 @@
+import {Alert} from '../src/utils/dialog';
 import {useUiStyles, type Palette} from '../src/context/AppearanceContext';
 import {MotionTouchable as TouchableOpacity} from '../src/components/Motion';
 import React, { useState, useEffect } from 'react';
 import {
   View, Text,  StyleSheet, ScrollView,
-  TextInput, Alert, ActivityIndicator, KeyboardAvoidingView, Platform
+  TextInput, ActivityIndicator, KeyboardAvoidingView, Platform
 } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import * as Linking from 'expo-linking';
@@ -11,7 +12,7 @@ import { Feather } from '@expo/vector-icons';
 import { useAuth } from '../src/context/AuthContext';
 import CurrencyPicker from '../src/components/CurrencyPicker';
 import { api } from '../src/utils/api';
-import { Colors, Spacing, BorderRadius } from '../src/utils/colors';
+import { Spacing, BorderRadius } from '../src/utils/colors';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Group } from '../src/types';
 
@@ -37,8 +38,8 @@ export default function SettleUpScreen() {
     try {
       const data = await api.get('/api/groups');
       setGroups(data);
-      if (!selectedGroupId && data.length > 0) {
-        setSelectedGroupId(data[0].group_id);
+      if (data.length > 0) {
+        setSelectedGroupId(current=>current||data[0].group_id);
       }
     } catch (e) {
       console.error(e);
@@ -74,7 +75,7 @@ export default function SettleUpScreen() {
       Alert.alert('Success', 'Payment recorded!', [
         { text: 'OK', onPress: () => router.back() }
       ]);
-    } catch (e) {
+    } catch {
       Alert.alert('Error', 'Failed to record payment');
     } finally {
       setLoading(false);

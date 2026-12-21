@@ -12,6 +12,7 @@ export interface User {
 }
 
 export interface GroupMember {
+  guest?: boolean;
   inactive?: boolean;
   user_id: string;
   email: string;

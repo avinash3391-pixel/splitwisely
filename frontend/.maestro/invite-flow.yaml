@@ -12,6 +12,8 @@ name: Join an invited group as a second user
 - hideKeyboard
 - tapOn:
     id: login-submit-button
+- tapOn:
+    id: overview-btn
 - extendedWaitUntil:
     visible:
       id: quick-new-group-btn

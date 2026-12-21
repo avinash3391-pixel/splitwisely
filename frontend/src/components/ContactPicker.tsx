@@ -2,11 +2,11 @@ import {useUiStyles, type Palette} from '../context/AppearanceContext';
 import React, { useState, useEffect } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet,
-  FlatList, ActivityIndicator, Alert, Platform
+  FlatList, ActivityIndicator, Alert
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import * as Contacts from 'expo-contacts';
-import { Colors, Spacing, BorderRadius, getAvatarColor, getInitials } from '../utils/colors';
+import { Spacing, BorderRadius, getAvatarColor, getInitials } from '../utils/colors';
 import { Contact } from '../types';
 
 interface ContactPickerProps {
@@ -355,7 +355,7 @@ const makeStyles=(Colors:Palette)=>StyleSheet.create({
   avatarText: {
     fontSize: 16,
     fontWeight: '700',
-    color: Colors.textInverse,
+    color: '#10271F',
   },
   contactInfo: {
     flex: 1,
