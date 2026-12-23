@@ -1,7 +1,7 @@
 name: Splitwisely V2 release checks
 on:
   push:
-    branches: [feature/splitwisely-v2-production-ready]
+    branches: [feature/splitwisely-v2-production-ready, feature/reference-flows]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -39,9 +39,21 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -r requirements.txt
       - run: python -m compileall -q server.py
-      - run: python -m pytest -q tests/test_v2_core.py tests/test_v2_mongo.py
+      - run: python -m pytest -q tests/test_v2*.py
   frontend:
     runs-on: ubuntu-latest
+    services:
+      mongo:
+        image: mongo:7
+        ports:
+          - 27017:27017
+    env:
+      APP_ENV: development
+      MONGO_URL: mongodb://127.0.0.1:27017
+      DB_NAME: splitwisely_browser_ci
+      RUN_NOTIFICATION_WORKER: 'false'
+      RUN_RECURRING_WORKER: 'false'
+
     defaults:
       run:
         working-directory: frontend
@@ -49,16 +61,35 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
-      - run: npm install --no-audit --no-fund
+          node-version: '24'
+      - run: npm ci --no-audit --no-fund
+      - run: npm audit --omit=dev --audit-level=high
+      - run: npm run lint
+      - run: npx tsc --noEmit
+      - run: node --test scripts/*.test.cjs
       - run: npx expo export --platform web --output-dir dist-web
         env:
-          EXPO_PUBLIC_BACKEND_URL: http://localhost:8000
-          EXPO_PUBLIC_APP_URL: http://localhost:8081
+          EXPO_PUBLIC_BACKEND_URL: http://127.0.0.1:8000
+          EXPO_PUBLIC_APP_URL: http://127.0.0.1:8081
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r ../backend/requirements.txt playwright
+      - run: python -m playwright install --with-deps chromium
+      - name: Exercise the two-user expense and download flows
+        run: |
+          python -m uvicorn server:app --app-dir ../backend --port 8000 &
+          api=$!
+          python scripts/serve_export.py dist-web &
+          web=$!
+          trap 'kill "$api" "$web" || true' EXIT
+          curl --retry 20 --retry-delay 1 --retry-connrefused -fsS http://127.0.0.1:8000/health
+          curl --retry 10 --retry-delay 1 --retry-connrefused -fsS http://127.0.0.1:8081/ >/dev/null
+          python scripts/guest_flow.py
       - run: npx expo export --platform android --output-dir dist-android
         env:
           EXPO_PUBLIC_BACKEND_URL: http://10.0.2.2:8000
       - run: npx expo export --platform ios --output-dir dist-ios
         env:
-          EXPO_PUBLIC_BACKEND_URL: http://localhost:8000
-          EXPO_PUBLIC_APP_URL: http://localhost:8081
+          EXPO_PUBLIC_BACKEND_URL: http://127.0.0.1:8000
+          EXPO_PUBLIC_APP_URL: http://127.0.0.1:8081
