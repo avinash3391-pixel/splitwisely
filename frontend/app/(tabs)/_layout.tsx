@@ -51,7 +51,7 @@ export default function TabLayout() {
         options={{
           title: 'Groups',
           tabBarIcon: ({ color }) => (
-            <Feather name="users" size={22} color={color} />
+            <Feather name="users" size={22} color={typeof color==="string"?color:Colors.secondary} />
           ),
         }}
       />
@@ -60,7 +60,7 @@ export default function TabLayout() {
         options={{
           title: 'Friends',
           tabBarIcon: ({color}) => (
-            <Feather name="user-plus" size={22} color={color}/>
+            <Feather name="user-plus" size={22} color={typeof color==="string"?color:Colors.secondary}/>
           ),
         }}
       />
@@ -69,7 +69,7 @@ export default function TabLayout() {
         options={{
           title: 'Activity',
           tabBarIcon: ({ color }) => (
-            <Feather name="bell" size={22} color={color} />
+            <Feather name="bell" size={22} color={typeof color==="string"?color:Colors.secondary} />
           ),
         }}
       />

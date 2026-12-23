@@ -24,6 +24,7 @@ export default function ReceiptScannerScreen() {
   const [result, setResult] = useState<any>(null);
 
   const pickImage = async (useCamera: boolean) => {
+    try {
     const permission = useCamera
       ? await ImagePicker.requestCameraPermissionsAsync()
       : await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -41,6 +42,9 @@ export default function ReceiptScannerScreen() {
       setImageUri(pickerResult.assets[0].uri);
       setImageBase64(pickerResult.assets[0].base64 || null);
       setResult(null);
+    }
+    } catch {
+      Alert.alert('Cannot open photo', 'Check device permissions or enter your expense manually.');
     }
   };
 
@@ -62,7 +66,7 @@ export default function ReceiptScannerScreen() {
 
   const useResult=()=>{
     if(!result)return;
-    storeReceiptDraft({items:(result.items||[]).map((i:any)=>({name:String(i.name||''),amount:i.price==null?'':String(i.price),participants:[]})),description:result.store||'Receipt expense',amount:String(result.total||''),currency:result.currency||user?.default_currency||'USD',category:result.suggested_category||'Others'});
+    storeReceiptDraft({items:(result.items||[]).map((i:any)=>({name:String(i.name||''),amount:i.price==null?'':String(i.price),participants:[]})),description:result.store||'Receipt expense',amount:String(result.total||''),currency:result.currency||user?.default_currency||'USD',date:result.date||undefined,category:result.suggested_category||'Others'});
     router.push('/add-expense');
   };
 
@@ -77,7 +81,7 @@ export default function ReceiptScannerScreen() {
       </View>
 
       <ScrollView contentContainerStyle={styles.scrollContent}>
-        {/* Image Preview */}
+        <Text style={{color:Colors.textSecondary,lineHeight:22,marginBottom:12}}>Scan sends the photo to OpenAI. Remove any sensitive details first. Review the store, date, items and total before saving.</Text>
         {imageUri ? (
           <View style={styles.imageContainer}>
             <Image source={{ uri: imageUri }} style={styles.previewImage} resizeMode="contain" />

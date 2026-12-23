@@ -2,11 +2,11 @@ import { useEffect } from 'react';
 import { Platform } from 'react-native';
 import {useReducedMotion} from '../src/components/Motion';
 import Head from 'expo-router/head';
-import { Stack, useRouter, usePathname } from 'expo-router';
+import { DefaultTheme, DarkTheme, ThemeProvider, Stack, useRouter, usePathname } from 'expo-router';
 import { AuthProvider } from '../src/context/AuthContext';
 import { StatusBar } from 'expo-status-bar';
 import { AppearanceProvider, useAppearance } from '../src/context/AppearanceContext';
-import { DefaultTheme, DarkTheme, ThemeProvider } from '@react-navigation/native';
+import { AndroidImportance } from 'expo-notifications';
 import * as Notifications from 'expo-notifications';
 import * as Linking from 'expo-linking';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -28,7 +28,7 @@ if (Platform.OS !== 'web') {
 if (Platform.OS === 'android') {
   Notifications.setNotificationChannelAsync('default', {
     name: 'Default',
-    importance: Notifications.AndroidImportance.MAX,
+    importance: AndroidImportance.MAX,
     sound: 'default',
   });
 }

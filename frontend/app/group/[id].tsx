@@ -1,3 +1,4 @@
+import {exportExcel} from '../../src/utils/exportFile';
 import {Alert} from '../../src/utils/dialog';
 import GuestPanel from '../../src/components/GuestPanel';
 import ScreenState from '../../src/components/ScreenState';
@@ -38,33 +39,17 @@ export default function GroupDetailScreen() {
   const [exporting, setExporting] = useState(false);
   const [sendingReminder, setSendingReminder] = useState(false);
 
-  const exportGroupSummary = async () => {
+  async function exportGroupSummary() {
+    if (!id || exporting) return;
     setExporting(true);
     try {
-      const summary = await api.get(`/api/groups/${id}/export?format=json`);
-      
-      let shareText = summary.group_name + ' - Expense Summary\n';
-      shareText += summary.total_expenses + ' expenses\n';
-      for (const row of summary.by_currency || []) {
-        shareText += '\n' + row.currency + ' total: ' + row.total_amount.toFixed(2) + '\n';
-        for (const cat of row.category_breakdown) shareText += cat.category + ': ' + row.currency + ' ' + cat.total.toFixed(2) + '\n';
-        for (const bal of row.current_balances) shareText += bal.name + ': ' + row.currency + ' ' + bal.balance.toFixed(2) + '\n';
-        for (const debt of row.settlements_needed) shareText += debt.from + ' owes ' + debt.to + ': ' + row.currency + ' ' + debt.amount.toFixed(2) + '\n';
-      }
-      if (Platform.OS === 'web') {
-        if (navigator.clipboard) {
-          await navigator.clipboard.writeText(shareText);
-          Alert.alert('Copied!', 'Summary copied to clipboard');
-        }
-      } else {
-        await Share.share({ message: shareText, title: `${summary.group_name} Summary` });
-      }
-    } catch {
-      Alert.alert('Error', 'Failed to export summary');
+      await exportExcel(id);
+    } catch (e: any) {
+      Alert.alert('Could not export Excel', e.message);
     } finally {
       setExporting(false);
     }
-  };
+  }
 
   const shareInviteLink = async () => {
     try {
@@ -178,7 +163,7 @@ export default function GroupDetailScreen() {
             </Text>
           </View>
           <TouchableOpacity 
-            testID="export-btn" 
+            testID="export-btn" accessibilityLabel="Download group Excel workbook"
             onPress={exportGroupSummary} 
             style={styles.headerBtn}
             disabled={exporting}

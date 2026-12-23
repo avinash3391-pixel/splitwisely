@@ -29,14 +29,14 @@ const COUNTRY_CODES = [
 export default function PhoneLoginScreen() {
   const {Colors,styles}=useUiStyles(makeStyles);
   const [step, setStep] = useState<'phone' | 'otp'>('phone');
-  const [countryCode, setCountryCode] = useState('+1');
+  const [countryCode, setCountryCode] = useState('+91');
   const [phoneNumber, setPhoneNumber] = useState('');
   const [otp, setOtp] = useState(['', '', '', '', '', '']);
   const [loading, setLoading] = useState(false);
   const [showCountryPicker, setShowCountryPicker] = useState(false);
   const { login } = useAuth();
   const router = useRouter();
-  const otpInputs = useRef<TextInput[]>([]);
+  const otpInputs = useRef<React.ComponentRef<typeof TextInput>[]>([]);
 
   const fullPhoneNumber = `${countryCode}${phoneNumber.replace(/\D/g, '')}`;
 
@@ -60,6 +60,9 @@ export default function PhoneLoginScreen() {
   };
 
   const handleOtpChange = (value: string, index: number) => {
+    if(loading || !/^\d*$/.test(value))return;
+    if(value.length===6){setOtp(value.split(''));void handleVerifyOTP(value);return;}
+    value=value.slice(-1);
     const newOtp = [...otp];
     newOtp[index] = value;
     setOtp(newOtp);
@@ -200,10 +203,12 @@ export default function PhoneLoginScreen() {
                     ref={(ref) => { if (ref) otpInputs.current[index] = ref; }}
                     style={[styles.otpInput, digit && styles.otpInputFilled]}
                     value={digit}
-                    onChangeText={(value) => handleOtpChange(value.slice(-1), index)}
+                    onChangeText={(value) => handleOtpChange(value, index)}
                     onKeyPress={(e) => handleOtpKeyPress(e, index)}
                     keyboardType="number-pad"
-                    maxLength={1}
+                    maxLength={index===0?6:1}
+                    accessibilityLabel={'Verification digit '+(index+1)}
+                    autoComplete={index===0?'one-time-code':'off'}
                     autoFocus={index === 0}
                   />
                 ))}

@@ -19,9 +19,9 @@ export function AppearanceProvider({children}:{children:React.ReactNode}){
   const scheme=useColorScheme();
   // Hydrate static HTML with its original palette before applying the browser preference.
   const [ready,setReady]=useState(Platform.OS!=='web');
-  useEffect(()=>{setReady(true);},[]);
+
   const [preference,setValue]=useState<AppearancePreference>('system');
-  useEffect(()=>{let live=true;AsyncStorage.getItem(KEY).then(v=>{if(live&&(v==='system'||v==='light'||v==='dark'))setValue(v);}).catch(()=>{});return()=>{live=false;};},[]);
+  useEffect(()=>{let live=true;AsyncStorage.getItem(KEY).then(v=>{if(live&&(v==='system'||v==='light'||v==='dark'))setValue(v);}).catch(()=>{}).finally(()=>{if(live)setReady(true);});return()=>{live=false;};},[]);
   const dark=ready && (preference==='dark'||(preference==='system'&&scheme==='dark'));
   const value=useMemo(()=>({Colors:dark?DarkColors:LightColors,dark,preference,setPreference:(v:AppearancePreference)=>{setValue(v);void AsyncStorage.setItem(KEY,v).catch(()=>{});}}),[dark,preference]);
   return <Context.Provider value={value}>{children}</Context.Provider>;

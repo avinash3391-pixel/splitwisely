@@ -136,6 +136,7 @@ class ExpenseCreate(BaseModel):
     receipt_items: List[Dict] = Field(default_factory=list)
 
 class SettlementCreate(BaseModel):
+    operation_id: Optional[str] = Field(None, pattern=r"^[a-zA-Z0-9_-]{12,100}$")
     group_id: str
     from_user: str
     to_user: str
@@ -536,7 +537,7 @@ async def google_session(request: Request, response: Response):
 @api_router.get("/auth/me")
 async def get_me(request: Request):
     user = await get_current_user(request)
-    return {k:v for k,v in user.items() if k not in {"password_hash","google_sub"}}
+    return {**{k:v for k,v in user.items() if k not in {"password_hash","google_sub","apple_sub"}}, "uses_apple": bool(user.get("apple_sub"))}
 
 @api_router.post("/auth/logout")
 async def logout(request: Request, response: Response):
@@ -552,119 +553,72 @@ async def logout(request: Request, response: Response):
     return {"message": "Logged out"}
 
 # ─── PHONE OTP ROUTES ─────────────────────────────────────
-@api_router.post("/auth/phone/send-otp")
-async def send_phone_otp(data: PhoneOTPRequest):
-    """Send OTP to phone number for verification"""
+@api_router.get("/capabilities")
+async def capabilities():
+    return {"phone": USE_MOCK_OTP or twilio_client is not None, "password_reset": SMTP_ENABLED,
+            "apple": apple_oidc.configured(), "receipt_scan": bool(OPENAI_API_KEY)}
+
+
+async def checked_phone(number, request, action):
     if not USE_MOCK_OTP and twilio_client is None:
         raise HTTPException(503, "Phone verification is not configured")
-    phone = data.phone_number.strip()
+    phone = number.strip()
     if not re.fullmatch(r"\+[1-9][0-9]{6,14}", phone):
-        raise HTTPException(400, "Invalid phone number")
-    if not phone.startswith('+'):
-        raise HTTPException(status_code=400, detail="Phone number must include country code (e.g., +1234567890)")
-    
+        raise HTTPException(400, "Enter a phone number with country code")
+    host = request.client.host if request.client else "unknown"
+    await throttle_auth(f"sms-ip:{action}:{host}", 15 if action == "send" else 40, 900)
+    await throttle_auth(f"sms:{action}:{phone}", 3 if action == "send" else 8, 900)
+    return phone
+
+
+@api_router.post("/auth/phone/send-otp")
+async def send_phone_otp(data: PhoneOTPRequest, request: Request):
+    phone = await checked_phone(data.phone_number, request, "send")
     if USE_MOCK_OTP:
-        # Mock OTP for development - store OTP in database
-        otp_code = "123456"  # Fixed code for testing
-        await db.phone_otps.update_one(
-            {"phone_number": phone},
-            {
-                "$set": {
-                    "phone_number": phone,
-                    "code": otp_code,
-                    "created_at": datetime.now(timezone.utc),
-                    "expires_at": datetime.now(timezone.utc) + timedelta(minutes=10),
-                    "verified": False
-                }
-            },
-            upsert=True
-        )
-        logger.info(f"[MOCK OTP] Sent OTP {otp_code} to {phone}")
-        return {"status": "pending", "mock": True, "message": "Development mode: Use code 123456"}
+        await db.phone_otps.update_one({"phone_number": phone}, {"$set": {
+            "code": "123456", "expires_at": datetime.now(timezone.utc) + timedelta(minutes=10)
+        }}, upsert=True)
+        return {"status": "pending", "mock": True}
+    try:
+        service = twilio_client.verify.v2.services(TWILIO_VERIFY_SERVICE)
+        await asyncio.to_thread(service.verifications.create, to=phone, channel="sms")
+    except Exception:
+        raise HTTPException(503, "Could not deliver the code. Try again later.")
+    return {"status": "pending"}
+
+
+async def consume_phone_code(data, request):
+    phone = await checked_phone(data.phone_number, request, "check")
+    code = data.code.strip()
+    if not re.fullmatch(r"[0-9]{6}", code):
+        raise HTTPException(400, "Enter the six-digit code")
+    if USE_MOCK_OTP:
+        approved = await db.phone_otps.find_one_and_delete({
+            "phone_number": phone, "code": code, "expires_at": {"$gt": datetime.now(timezone.utc)}
+        })
     else:
-        # Real Twilio OTP
         try:
-            verification = twilio_client.verify.services(TWILIO_VERIFY_SERVICE) \
-                .verifications.create(to=phone, channel="sms")
-            return {"status": verification.status}
-        except Exception as e:
-            logger.error(f"Twilio error: {e}")
-            raise HTTPException(status_code=400, detail=str(e))
+            service = twilio_client.verify.v2.services(TWILIO_VERIFY_SERVICE)
+            check = await asyncio.to_thread(service.verification_checks.create, to=phone, code=code)
+            approved = check.status == "approved"
+        except Exception as exc:
+            if getattr(exc, "status", None) not in (400, 404):
+                raise HTTPException(503, "Verification unavailable. Try again later.")
+            approved = False
+    if not approved:
+        raise HTTPException(400, "Invalid or expired verification code")
+    return phone
+
 
 @api_router.post("/auth/phone/verify-otp")
-async def verify_phone_otp(data: PhoneOTPVerify):
-    """Verify OTP code"""
-    if not USE_MOCK_OTP and twilio_client is None:
-        raise HTTPException(503, "Phone verification is not configured")
-    phone = data.phone_number.strip()
-    if not re.fullmatch(r"\+[1-9][0-9]{6,14}", phone):
-        raise HTTPException(400, "Invalid phone number")
-    code = data.code.strip()
-    
-    if USE_MOCK_OTP:
-        # Check mock OTP from database
-        otp_record = await db.phone_otps.find_one({"phone_number": phone})
-        if not otp_record:
-            return {"valid": False, "message": "No OTP sent to this number"}
-        
-        expires_at = otp_record.get("expires_at")
-        if isinstance(expires_at, str):
-            expires_at = datetime.fromisoformat(expires_at)
-        if expires_at.tzinfo is None:
-            expires_at = expires_at.replace(tzinfo=timezone.utc)
-            
-        if expires_at < datetime.now(timezone.utc):
-            return {"valid": False, "message": "OTP expired"}
-        
-        if otp_record.get("code") == code:
-            await db.phone_otps.update_one(
-                {"phone_number": phone},
-                {"$set": {"verified": True}}
-            )
-            return {"valid": True}
-        return {"valid": False, "message": "Invalid OTP code"}
-    else:
-        # Real Twilio verification
-        try:
-            check = twilio_client.verify.services(TWILIO_VERIFY_SERVICE) \
-                .verification_checks.create(to=phone, code=code)
-            return {"valid": check.status == "approved"}
-        except Exception as e:
-            logger.error(f"Twilio verify error: {e}")
-            return {"valid": False, "message": str(e)}
+async def verify_phone_otp(data: PhoneOTPVerify, request: Request):
+    await consume_phone_code(data, request)
+    return {"verified": True}
+
 
 @api_router.post("/auth/phone/login")
-async def phone_login(data: PhoneLoginRequest, response: Response):
-    """Login or register with phone number"""
-    if not USE_MOCK_OTP and twilio_client is None:
-        raise HTTPException(503, "Phone verification is not configured")
-    phone = data.phone_number.strip()
-    if not re.fullmatch(r"\+[1-9][0-9]{6,14}", phone):
-        raise HTTPException(400, "Invalid phone number")
-    code = data.code.strip()
-    
-    # First verify OTP
-    if USE_MOCK_OTP:
-        otp_record = await db.phone_otps.find_one({"phone_number": phone})
-        if not otp_record or otp_record.get("code") != code:
-            raise HTTPException(status_code=401, detail="Invalid OTP")
-        
-        expires_at = otp_record.get("expires_at")
-        if isinstance(expires_at, str):
-            expires_at = datetime.fromisoformat(expires_at)
-        if expires_at.tzinfo is None:
-            expires_at = expires_at.replace(tzinfo=timezone.utc)
-        if expires_at < datetime.now(timezone.utc):
-            raise HTTPException(status_code=401, detail="OTP expired")
-    else:
-        try:
-            check = twilio_client.verify.services(TWILIO_VERIFY_SERVICE) \
-                .verification_checks.create(to=phone, code=code)
-            if check.status != "approved":
-                raise HTTPException(status_code=401, detail="Invalid OTP")
-        except Exception as e:
-            raise HTTPException(status_code=401, detail=str(e))
-    
+async def phone_login(data: PhoneLoginRequest, response: Response, request: Request):
+    phone = await consume_phone_code(data, request)
     # Check if user exists with this phone
     existing = await db.users.find_one({"phone_number": phone}, {"_id": 0})
     if existing:
@@ -695,27 +649,7 @@ async def phone_login(data: PhoneLoginRequest, response: Response):
 async def link_phone_to_account(data: LinkPhoneRequest, request: Request, response: Response):
     """Link phone number to existing account (unified account)"""
     user = await get_current_user(request)
-    if not USE_MOCK_OTP and twilio_client is None:
-        raise HTTPException(503, "Phone verification is not configured")
-    phone = data.phone_number.strip()
-    if not re.fullmatch(r"\+[1-9][0-9]{6,14}", phone):
-        raise HTTPException(400, "Invalid phone number")
-    code = data.code.strip()
-    
-    # Verify OTP first
-    if USE_MOCK_OTP:
-        otp_record = await db.phone_otps.find_one({"phone_number": phone})
-        if not otp_record or otp_record.get("code") != code or otp_record["expires_at"].replace(tzinfo=timezone.utc) <= datetime.now(timezone.utc):
-            raise HTTPException(status_code=401, detail="Invalid OTP")
-    else:
-        try:
-            check = twilio_client.verify.services(TWILIO_VERIFY_SERVICE) \
-                .verification_checks.create(to=phone, code=code)
-            if check.status != "approved":
-                raise HTTPException(status_code=401, detail="Invalid OTP")
-        except Exception as e:
-            raise HTTPException(status_code=401, detail=str(e))
-    
+    phone = await consume_phone_code(data, request)
     # Check if phone is already linked to another account
     existing = await db.users.find_one({"phone_number": phone, "user_id": {"$ne": user["user_id"]}})
     if existing:
@@ -724,7 +658,7 @@ async def link_phone_to_account(data: LinkPhoneRequest, request: Request, respon
     # Link phone to current user
     await db.users.update_one(
         {"user_id": user["user_id"]},
-        {"$set": {"phone_number": phone}}
+        {"$set": {"phone_number": phone, "phone_verified": not USE_MOCK_OTP}}
     )
     
     return {"message": "Phone number linked successfully", "phone_number": phone}
@@ -864,55 +798,17 @@ async def search_users(q: str, request: Request):
 @api_router.post("/users/find-or-create")
 async def find_or_create_user(data: AddMemberRequest, request: Request):
     """Find user by email or phone, or create placeholder for inviting"""
-    await get_current_user(request)
+    viewer = await get_current_user(request)
+    await throttle_auth("user-search:" + viewer["user_id"], 30, 900)
     identifier = data.identifier.strip()
-    name = data.name or ""
-    
-    # Determine if it's email or phone
-    is_phone = identifier.startswith('+') or identifier.replace(' ', '').replace('-', '').isdigit()
-    
-    if is_phone:
-        # Normalize phone number
-        phone = identifier if identifier.startswith('+') else f"+{identifier}"
-        existing = await db.users.find_one({"phone_number": phone}, {"_id": 0, "password_hash": 0})
-        if existing:
-            return existing
-        # Create placeholder user
-        user_id = f"user_{uuid.uuid4().hex[:12]}"
-        user = {
-            "user_id": user_id,
-            "phone_number": phone,
-            "email": "",
-            "name": name or f"User {phone[-4:]}",
-            "password_hash": "",
-            "default_currency": "USD",
-            "is_placeholder": True,
-            "created_at": datetime.now(timezone.utc)
-        }
-        await db.users.insert_one(user)
-        del user["password_hash"]
-        return user
+    if re.fullmatch(r"[+0-9 ()-]+", identifier):
+        identifier = "+" + re.sub(r"[^0-9]", "", identifier)
+        if not re.fullmatch(r"\+[1-9][0-9]{6,14}", identifier):
+            raise HTTPException(400, "Enter a phone number with country code")
     else:
-        # It's an email
-        email = identifier.lower()
-        existing = await db.users.find_one({"email": email}, {"_id": 0, "password_hash": 0})
-        if existing:
-            return existing
-        # Create placeholder user
-        user_id = f"user_{uuid.uuid4().hex[:12]}"
-        user = {
-            "user_id": user_id,
-            "email": email,
-            "phone_number": "",
-            "name": name or email.split('@')[0],
-            "password_hash": "",
-            "default_currency": "USD",
-            "is_placeholder": True,
-            "created_at": datetime.now(timezone.utc)
-        }
-        await db.users.insert_one(user)
-        del user["password_hash"]
-        return user
+        identifier = normalized_email(identifier)
+    return await find_or_create_member(identifier, viewer["user_id"], data.name)
+
 
 @api_router.put("/users/profile")
 async def update_profile(request: Request):
@@ -932,11 +828,11 @@ async def update_profile(request: Request):
         update["picture"]=picture
     if update:
         await db.users.update_one({"user_id": user["user_id"]}, {"$set": update})
-    updated = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "password_hash": 0})
+    updated = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "password_hash": 0, "google_sub": 0, "apple_sub": 0})
     return updated
 
 # ─── GROUP ROUTES ─────────────────────────────────────────
-async def find_or_create_member(identifier: str, current_user_id: str = None) -> dict:
+async def find_or_create_member(identifier: str, current_user_id: str = None, name: str = None) -> dict:
     """Helper to find or create a user by email or phone"""
     identifier = identifier.strip()
     if not identifier:
@@ -947,7 +843,7 @@ async def find_or_create_member(identifier: str, current_user_id: str = None) ->
     
     if is_phone:
         phone = identifier if identifier.startswith('+') else f"+{identifier}"
-        existing = await db.users.find_one({"phone_number": phone}, {"_id": 0, "password_hash": 0})
+        existing = await db.users.find_one({"phone_number": phone}, {"_id": 0, "password_hash": 0, "google_sub": 0, "apple_sub": 0})
         if existing:
             return {"user_id": existing["user_id"], "email": existing.get("email", ""), "name": existing["name"], "phone_number": phone}
         # Create placeholder
@@ -956,7 +852,7 @@ async def find_or_create_member(identifier: str, current_user_id: str = None) ->
             "user_id": user_id,
             "phone_number": phone,
             "email": "",
-            "name": f"User {phone[-4:]}",
+            "name": name or f"User {phone[-4:]}",
             "password_hash": "",
             "default_currency": "USD",
             "is_placeholder": True,
@@ -966,7 +862,7 @@ async def find_or_create_member(identifier: str, current_user_id: str = None) ->
         return {"user_id": user_id, "email": "", "name": user["name"], "phone_number": phone}
     else:
         email = identifier.lower()
-        existing = await db.users.find_one({"email": email}, {"_id": 0, "password_hash": 0})
+        existing = await db.users.find_one({"email": email}, {"_id": 0, "password_hash": 0, "google_sub": 0, "apple_sub": 0})
         if existing:
             return {"user_id": existing["user_id"], "email": email, "name": existing["name"], "phone_number": existing.get("phone_number", "")}
         # Create placeholder
@@ -975,7 +871,7 @@ async def find_or_create_member(identifier: str, current_user_id: str = None) ->
             "user_id": user_id,
             "email": email,
             "phone_number": "",
-            "name": email.split("@")[0],
+            "name": name or email.split("@")[0],
             "password_hash": "",
             "default_currency": "USD",
             "is_placeholder": True,
@@ -1240,16 +1136,24 @@ async def create_settlement(data: SettlementCreate, request: Request):
     if data.from_user == data.to_user or not {data.from_user, data.to_user}.issubset(ids) or user["user_id"] not in {data.from_user, data.to_user}:
         raise HTTPException(400, "Settlement must involve you and another group member")
     amount_units(data.amount, data.currency)
-    settlement_id = f"stl_{uuid.uuid4().hex[:12]}"
+    operation = user["user_id"] + ":" + data.operation_id if data.operation_id else None
+    settlement_id = "stl_" + (uuid.uuid5(uuid.NAMESPACE_URL, operation).hex if operation else uuid.uuid4().hex)
 
+    now = datetime.now(timezone.utc)
     settlement = {
         "settlement_id": settlement_id, "group_id": data.group_id,
         "from_user": data.from_user, "to_user": data.to_user,
         "amount": data.amount, "currency": data.currency,
         "created_by": user["user_id"],
-        "created_at": datetime.now(timezone.utc)
+        "created_at": now.replace(microsecond=(now.microsecond // 1000) * 1000)
     }
-    await db.settlements.insert_one(settlement)
+    try:
+        await db.settlements.insert_one(settlement)
+    except DuplicateKeyError:
+        prior = await db.settlements.find_one({"settlement_id": settlement_id}, {"_id": 0})
+        if not prior or "voided_at" in prior or any(prior.get(k) != v for k, v in data.model_dump(exclude={"operation_id"}).items()):
+            raise HTTPException(409, "This payment was changed or reversed. Refresh the group.")
+        return prior
 
     group = await db.groups.find_one({"group_id": data.group_id}, {"_id": 0})
     from_name = next((m["name"] for m in group["members"] if m["user_id"] == data.from_user), "Someone")
@@ -1471,27 +1375,14 @@ async def openai_completion(messages, json_mode=False):
 
 @api_router.post("/ai/scan-receipt")
 async def ai_scan_receipt(request: Request):
-    await get_current_user(request)
+    user = await get_current_user(request)
     if not OPENAI_API_KEY:
         raise HTTPException(503, "Receipt scanning is not configured")
+    await throttle_auth("scan:" + user["user_id"], 12, 900)
     body = await request.json()
-    image = body.get("image_base64", "")
-    if not isinstance(image, str) or not image or len(image) > 12_000_000:
-        raise HTTPException(400, "Provide a receipt image smaller than 9 MB")
+    raw, mime = await asyncio.to_thread(receipt_fx_routes.receipt_image, body.get("image_base64"), True)
     import base64
-    import binascii
-    try:
-        raw = base64.b64decode(image, validate=True)
-        if raw.startswith(b"\xff\xd8\xff"):
-            mime = "image/jpeg"
-        elif raw.startswith(b"\x89PNG\r\n\x1a\n"):
-            mime = "image/png"
-        elif raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
-            mime = "image/webp"
-        else:
-            raise ValueError("Unsupported image")
-    except (binascii.Error, ValueError):
-        raise HTTPException(400, "Unsupported or invalid receipt image")
+    image = base64.b64encode(raw).decode("ascii")
     try:
         answer = await openai_completion([
             {"role": "system", "content": "Extract receipt facts only. Return JSON with store, date, total, currency, items (name and price), suggested_category. Use null when unreadable; never invent values."},
@@ -1500,16 +1391,7 @@ async def ai_scan_receipt(request: Request):
                 {"type": "image_url", "image_url": {"url": "data:" + mime + ";base64," + image}}
             ]}
         ], json_mode=True)
-        result = json.loads(answer)
-        if not isinstance(result, dict):
-            raise ValueError("Invalid receipt")
-        amount_units(result.get("total"), result.get("currency"))
-        if not isinstance(result.get("items"), list):
-            raise ValueError("Invalid receipt items")
-        if result.get("suggested_category") not in CATEGORIES:
-            result["suggested_category"] = "Others"
-        result["requires_review"] = True
-        return result
+        return receipt_fx_routes.review_draft(json.loads(answer), amount_units, units_amount, CATEGORIES)
     except Exception:
         logger.warning("Receipt extraction failed")
         raise HTTPException(422, "Could not reliably read receipt; enter the expense manually")
@@ -1522,9 +1404,15 @@ async def get_spending_analytics(request: Request, days: int = 30, currency: Opt
     groups = await db.groups.find({"members.user_id": user["user_id"]}, {"_id": 0}).to_list(None)
     names = {g["group_id"]: g["name"] for g in groups}
     aliases = {g["group_id"]: guest_aliases(g) for g in groups}
-    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+    today = datetime.now(timezone.utc).date()
+    start = today - timedelta(days=days-1)
+    cutoff = datetime.combine(start, datetime.min.time(), timezone.utc)
+    end = datetime.combine(today+timedelta(days=1), datetime.min.time(), timezone.utc)
     by_currency = {}
-    async for exp in db.expenses.find({"group_id": {"$in": list(names)}, "created_at": {"$gte": cutoff}, "deleted_at": {"$exists": False}}, {"_id": 0}):
+    criteria = {"group_id": {"$in": list(names)}, "deleted_at": {"$exists": False},
+                "$or": [{"expense_date": {"$gte": start.isoformat(), "$lte": today.isoformat()}},
+                        {"expense_date": None, "created_at": {"$gte": cutoff, "$lt": end}}]}
+    async for exp in db.expenses.find(criteria, {"_id": 0, "history": 0}):
         resolve_participants(exp, aliases[exp["group_id"]])
         share = sum(ledger_cents(part["amount"]) for part in exp.get("splits", []) if part["user_id"] == user["user_id"])
         if share <= 0:
@@ -1533,7 +1421,7 @@ async def get_spending_analytics(request: Request, days: int = 30, currency: Opt
         row = by_currency.setdefault(code, {"total": 0, "count": 0, "category": {}, "month": {}, "group": {}})
         row["total"] += share
         row["count"] += 1
-        for key, label in [("category", exp.get("category", "Others")), ("month", str(exp["created_at"])[:7]), ("group", names[exp["group_id"]])]:
+        for key, label in [("category", exp.get("category", "Others")), ("month", str(exp.get("expense_date") or exp["created_at"])[:7]), ("group", names[exp["group_id"]])]:
             row[key][label] = row[key].get(label, 0) + share
     preferred = currency or user.get("default_currency", "USD")
     if currency is None and preferred not in by_currency and by_currency:
@@ -2105,39 +1993,24 @@ app.add_middleware(
 # ─── CURRENCY CONVERSION ──────────────────────────────────
 @api_router.get("/currency/rates")
 async def get_exchange_rates():
-    """Explicitly configured FX provider. Never substitute invented rates."""
+    """Cache only verified provider responses. Dates are per currency."""
     now = datetime.now(timezone.utc)
     cached = exchange_rates_cache["last_updated"]
-    if cached and (now - cached).total_seconds() < 3600 and exchange_rates_cache["rates"]:
-        return {"base": "USD", "rates": exchange_rates_cache["rates"], "last_updated": cached.isoformat(), "stale": False}
-    url = os.getenv("FX_RATES_URL", "")
-    if not url or not url.startswith("https://"):
-        raise HTTPException(503, "Currency conversion provider is not configured")
-    try:
-        async with httpx.AsyncClient(timeout=10) as fx_client:
-            result = await fx_client.get(url)
-            result.raise_for_status()
-        data = result.json()
-        if data.get("result") == "error" or data.get("success") is False or data.get("base_code", data.get("base", "USD")) != "USD":
-            raise ValueError("Invalid FX response")
-        rates = {}
-        for key, value in data.get("conversion_rates", data.get("rates", {})).items():
-            rate = Decimal(str(value))
-            if rate.is_finite() and rate > 0:
-                rates[key] = float(rate)
-        if len(rates) < 2:
-            raise ValueError("No usable FX rates")
-        rates["USD"] = 1.0
-        exchange_rates_cache.update({"rates": rates, "base": "USD", "last_updated": now})
-        return {"base": "USD", "rates": rates, "last_updated": now.isoformat(), "stale": False}
-    except Exception:
-        if cached and exchange_rates_cache["rates"]:
-            return {"base": "USD", "rates": exchange_rates_cache["rates"], "last_updated": cached.isoformat(), "stale": True}
-        raise HTTPException(503, "Exchange rates are unavailable")
+    if not cached or now - cached >= timedelta(hours=1):
+        try:
+            rates, dates = await receipt_fx_routes.fetch_rates()
+            exchange_rates_cache.update(rates=rates, dates=dates, last_updated=now)
+        except Exception:
+            if not cached:
+                raise HTTPException(503, "Exchange rates are unavailable")
+    stamp = exchange_rates_cache["last_updated"]
+    return {**exchange_rates_cache, "last_updated": stamp.isoformat(), "stale": now - stamp >= timedelta(hours=1)}
+
 
 @api_router.post("/currency/convert")
 async def convert_currency(request: Request):
-    await get_current_user(request)
+    user = await get_current_user(request)
+    await throttle_auth("convert:"+user["user_id"], 120, 900)
     body = await request.json()
     source = str(body.get("from", "USD")).upper()
     target = str(body.get("to", "USD")).upper()
@@ -2150,11 +2023,21 @@ async def convert_currency(request: Request):
     rates = rates_data["rates"]
     if source not in rates or target not in rates:
         raise HTTPException(400, "Unsupported currency pair")
+    dates = {rates_data.get("dates", {}).get(code) for code in (source, target) if code != "USD"}
+    if len(dates) > 1:
+        raise HTTPException(503, "No common exchange rate date. Choose a historical date.")
     rate = Decimal(str(rates[target])) / Decimal(str(rates[source]))
     scale = Decimal(1).scaleb(-get_currency_precision(target))
     converted = (Decimal(str(amount)) * rate).quantize(scale)
-    return {"original_amount": amount, "from_currency": source, "to_currency": target, "converted_amount": float(converted),
-            "rate": float(rate), "last_updated": rates_data["last_updated"], "stale": False}
+    result = {"original_amount": amount, "from_currency": source, "to_currency": target, "converted_amount": float(converted),
+              "rate": float(rate), "date": dates.pop(), "last_updated": rates_data["last_updated"], "stale": False}
+    if result["date"] and 0 < converted <= 10**9:
+        result["quote_id"] = secrets.token_urlsafe(24)
+        now = datetime.now(timezone.utc)
+        await db.fx_quotes.insert_one({"quote_id": result["quote_id"], "user_id": user["user_id"],
+            "from": source, "to": target, "amount": amount, "converted_amount": float(converted),
+            "rate": str(rate), "date": result["date"], "quoted_at": now, "expires_at": now + timedelta(days=30)})
+    return result
 
 @api_router.get("/groups/{group_id}/export")
 async def export_group_summary(group_id: str, request: Request, format: str = "json", currency: Optional[str] = None):
@@ -2162,14 +2045,18 @@ async def export_group_summary(group_id: str, request: Request, format: str = "j
     import io
     user = await get_current_user(request)
     group = await require_group(group_id, user)
-    currencies = (await compute_currency_balances([group_id]))[group_id]
     names = {m["user_id"]: m["name"] for m in group["members"]}
     expenses = await db.expenses.find({"group_id": group_id, "deleted_at": {"$exists": False}}, {"_id": 0, "history": 0}).to_list(None)
     settlements = await db.settlements.find({"group_id": group_id}, {"_id": 0}).to_list(None)
     aliases = guest_aliases(group)
     for row in expenses + settlements:
         resolve_participants(row, aliases)
+    if format == "xlsx":
+        return await excel_report.download([group], expenses, settlements)
     rows = [{"date": str(e["created_at"]), "description": e["description"], "amount": e["amount"], "currency": e.get("currency", "USD"), "category": e.get("category", "Others"), "paid_by": names.get(e["paid_by"], "Unknown")} for e in expenses]
+    for row, e in zip(rows, expenses):
+        row["date"] = e.get("expense_date") or row["date"]
+        row["paid_by"] = ", ".join(names.get(p["user_id"], "Unknown") for p in e.get("payments") or [dict(user_id=e["paid_by"])])
     if format == "csv":
         stream = io.StringIO()
         fields = ["date", "description", "amount", "currency", "category", "paid_by"]
@@ -2181,23 +2068,27 @@ async def export_group_summary(group_id: str, request: Request, format: str = "j
         return Response(content=stream.getvalue(), media_type="text/csv")
     if format != "json":
         raise HTTPException(400, "Unsupported format")
+    currencies = (await compute_currency_balances([group_id]))[group_id]
     breakdown = []
     for code in sorted(set(currencies) | {row["currency"] for row in rows}):
         subset = [row for row in rows if row["currency"] == code]
         cats, paid = {}, {}
-        for row in subset:
+        for row, expense in zip(rows, expenses):
+            if row["currency"] != code: continue
             n = ledger_cents(row["amount"])
             cats[row["category"]] = cats.get(row["category"], 0) + n
-            paid[row["paid_by"]] = paid.get(row["paid_by"], 0) + n
+            for part in expense.get("payments") or [dict(user_id=expense["paid_by"], amount=row["amount"])]:
+                uid = part["user_id"]
+                paid[uid] = paid.get(uid, 0) + ledger_cents(part["amount"])
         net = currencies.get(code, {})
         breakdown.append({"currency": code, "total_expenses": len(subset), "total_amount": sum(ledger_cents(row["amount"]) for row in subset) / 100,
                           "category_breakdown": [{"category": name, "total": n / 100} for name, n in cats.items()],
-                          "paid_by_member": [{"name": name, "amount": n / 100} for name, n in paid.items()],
+                          "paid_by_member": [{"name": names.get(uid, "Unknown"), "amount": n / 100} for uid, n in paid.items()],
                           "current_balances": [{"name": names.get(uid, "Unknown"), "balance": n} for uid, n in net.items()],
                           "settlements_needed": [{"from": names.get(d["from_user"], "Unknown"), "to": names.get(d["to_user"], "Unknown"), "amount": d["amount"]} for d in simplify_debts(net)]})
     preferred = currency or user.get("default_currency", "USD")
     legacy = next((r for r in breakdown if r["currency"] == preferred), {"currency": preferred, "total_amount": 0, "category_breakdown": [], "paid_by_member": [], "current_balances": [], "settlements_needed": []})
-    return {**legacy, "group_name": group["name"], "export_date": datetime.now(timezone.utc).isoformat(), "members": list(names.values()), "total_expenses": len(expenses), "total_settlements": len(settlements), "by_currency": breakdown, "expenses": rows}
+    return {**legacy, "group_name": group["name"], "export_date": datetime.now(timezone.utc).isoformat(), "members": list(names.values()), "total_expenses": len(expenses), "total_settlements": sum("voided_at" not in p for p in settlements), "by_currency": breakdown, "expenses": rows}
 
 
 async def expense_fx(quote_id,user,amount,currency,day):
@@ -2237,11 +2128,14 @@ def validate_receipt_items(items,amount,currency,splits,member_ids):
 
 import sys
 import google_oidc
+import apple_oidc
+import excel_report
 import account_group_routes
 import receipt_fx_routes
 google_oidc.install(sys.modules[__name__])
 account_group_routes.install(sys.modules[__name__])
 receipt_fx_routes.install(sys.modules[__name__])
+apple_oidc.install(sys.modules[__name__])
 app.include_router(api_router)
 
 @app.get("/health")
@@ -2263,6 +2157,8 @@ async def startup():
         if not SMTP_ENABLED:
             raise RuntimeError('Production email verification and recovery require SMTP')
     await db.users.create_index("user_id", unique=True)
+    await db.apple_flows.create_index("expires_at", expireAfterSeconds=0)
+    await db.users.create_index("apple_sub",unique=True,sparse=True)
     await db.users.create_index("google_sub",unique=True,sparse=True)
     await db.google_flows.create_index("state",unique=True)
     await db.google_flows.create_index("poll_hash",unique=True)
@@ -2295,6 +2191,7 @@ async def startup():
     await db.group_invites.create_index("invite_code", unique=True)
     await db.expense_comments.create_index("expense_id")
     await db.phone_otps.create_index("phone_number")
+    await db.phone_otps.create_index("expires_at", expireAfterSeconds=0)
     await db.push_devices.create_index("token", unique=True)
     await db.push_devices.create_index("user_id")
     await db.notifications.create_index("notification_id", unique=True)

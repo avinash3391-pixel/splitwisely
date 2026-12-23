@@ -7,11 +7,19 @@ def install(s):
     router=s.api_router
 
     @router.get("/account/export")
-    async def account_export(request: Request):
+    async def account_export(request: Request, format: str = "json"):
         user=await s.get_current_user(request)
         uid=user["user_id"]
         groups=await s.db.groups.find({"members.user_id":uid},{"_id":0}).to_list(None)
         gids=[g["group_id"] for g in groups]
+        if format == "xlsx":
+            aliases = {g["group_id"]: s.guest_aliases(g) for g in groups}
+            async def ledger(collection):
+                return [s.resolve_participants(row, aliases[row["group_id"]]) async for row in collection.find(
+                    {"group_id": {"$in": gids}, "deleted_at": {"$exists": False}}, {"_id": 0, "history": 0})]
+            return await s.excel_report.download(groups, await ledger(s.db.expenses), await ledger(s.db.settlements))
+        if format != "json":
+            raise HTTPException(400, "Unsupported format")
         # Export shared transactions the user can already access, not private account credentials.
         return {"profile":{k:user.get(k) for k in ("user_id","name","email","phone_number","default_currency","created_at","notification_preferences","upi_id")},
             "groups":groups,"expenses":await s.db.expenses.find({"group_id":{"$in":gids}},{"_id":0}).to_list(None),
@@ -37,6 +45,8 @@ def install(s):
             raise HTTPException(409,"Settle outstanding balances before deleting your account")
         if any(g.get("created_by")==uid and g.get("kind")!="friend" and len(g["members"])>1 for g in groups):
             raise HTTPException(409,"Transfer ownership of shared groups before deletion")
+        if user.get("apple_sub"):
+            await s.apple_oidc.exchange(s, body, deleting=user["apple_sub"])
         # Keep the stable ledger identity; remove personal profile and credential data.
         now=datetime.now(timezone.utc)
         await s.db.groups.update_many({"members.user_id":uid},{"$set":{"members.$[m].name":"Deleted member","members.$[m].email":"","members.$[m].phone_number":"","members.$[m].inactive":True}},array_filters=[{"m.user_id":uid}])
@@ -54,7 +64,7 @@ def install(s):
         await s.db.fx_quotes.delete_many({"user_id":uid})
         await s.db.receipts.delete_many({"uploaded_by":uid})
         await s.db.expenses.update_many({"history.user_id":uid},{"$set":{"history.$[h].user_name":"Deleted member"}},array_filters=[{"h.user_id":uid}])
-        await s.db.users.update_one({"user_id":uid},{"$set":{"deleted_at":now,"name":"Deleted member","email":"","phone_number":"","picture":"","password_hash":"","is_placeholder":False},"$unset":{"google_sub":"","upi_id":"","notification_preferences":"","email_verified":"","phone_verified":"","default_split":""}})
+        await s.db.users.update_one({"user_id":uid},{"$set":{"deleted_at":now,"name":"Deleted member","email":"","phone_number":"","picture":"","password_hash":"","is_placeholder":False},"$unset":{"apple_sub":"","google_sub":"","upi_id":"","notification_preferences":"","email_verified":"","phone_verified":"","default_split":""}})
         await s.db.user_sessions.delete_many({"user_id":uid})
         response.delete_cookie("session_token",path="/")
         return {"status":"deleted","retention":"Shared financial records remain under a deleted-member identifier."}

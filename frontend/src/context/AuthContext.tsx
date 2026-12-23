@@ -32,11 +32,10 @@ async function registerForPushNotifications(user_id: string) {
   if (Platform.OS === 'web') return;
   
   try {
-    const { status } = await Notifications.requestPermissionsAsync();
-    if (status !== 'granted') return;
-    
     const projectId = process.env.EXPO_PUBLIC_EAS_PROJECT_ID || Constants.easConfig?.projectId || Constants.expoConfig?.extra?.eas?.projectId;
     if (!projectId) return;
+    const { status } = await Notifications.requestPermissionsAsync();
+    if (status !== 'granted') return;
     const tokenResp = await Notifications.getExpoPushTokenAsync({projectId});
     await api.post('/api/register-push', {
       user_id,
@@ -76,7 +75,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   useEffect(() => {
-    checkAuth();
+    void Promise.resolve().then(checkAuth);
   }, [checkAuth]);
 
   useEffect(()=>{

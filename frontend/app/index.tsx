@@ -1,3 +1,5 @@
+import * as Apple from 'expo-apple-authentication';
+import { appleEnabled, appleAuthorization } from '../src/utils/apple';
 import {Alert} from '../src/utils/dialog';
 import {useUiStyles, type Palette} from '../src/context/AppearanceContext';
 import React, { useState, useEffect, useRef } from 'react';
@@ -43,7 +45,24 @@ export default function LoginScreen() {
     }
   }, [user, navigationState?.key, router]);
 
-  const [googleAvailable,setGoogleAvailable]=useState(false);
+  const [services,setServices]=useState({phone:false,password_reset:false,apple:false});
+  useEffect(()=>{api.get('/api/capabilities').then(setServices).catch(()=>{});},[]);
+  const [appleAvailable, setAppleAvailable] = useState(false);
+  const [googleConfigured,setGoogleAvailable]=useState(false);
+  const googleAvailable = googleConfigured && (Platform.OS!=='ios' || appleAvailable);
+  useEffect(()=>{
+    if(appleEnabled && services.apple) void Apple.isAvailableAsync().then(setAppleAvailable).catch(()=>{});
+  },[services.apple]);
+  async function handleAppleLogin(){
+    if(loading)return;
+    setLoading(true);
+    try{
+      const data=await api.post('/api/auth/apple/finish',await appleAuthorization());
+      await login(data.token,{user_id:data.user_id,email:data.email,name:data.name});
+    }catch(e:any){
+      if(e.code!=='ERR_REQUEST_CANCELED') Alert.alert('Apple sign-in failed',e.message);
+    }finally{setLoading(false);}
+  }
   const [googlePoll,setGooglePoll]=useState('');
   useEffect(()=>{api.get('/api/auth/google/available').then(r=>setGoogleAvailable(r.available)).catch(()=>{});},[]);
   async function completeGoogle(token:string){
@@ -86,7 +105,7 @@ export default function LoginScreen() {
   if (authLoading) {
     return (
       <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color={Colors.primary} />
+        <ActivityIndicator accessibilityLabel="Checking session" size="large" color={Colors.primary} />
       </View>
     );
   }
@@ -156,20 +175,25 @@ export default function LoginScreen() {
               )}
             </TouchableOpacity>
 
-            <TouchableOpacity accessibilityRole="button" onPress={()=>router.push('/reset-password' as any)}><Text style={{color:Colors.primaryDark,fontWeight:'600',textAlign:'center'}}>Forgot password?</Text></TouchableOpacity>
-            <View style={styles.divider}>
+            {services.password_reset && <TouchableOpacity accessibilityRole="button" onPress={()=>router.push('/reset-password' as any)}><Text style={{color:Colors.primaryDark,fontWeight:'600',textAlign:'center'}}>Forgot password?</Text></TouchableOpacity>}
+            {(googleAvailable || services.phone || appleAvailable) && <View style={styles.divider}>
               <View style={styles.dividerLine} />
               <Text style={styles.dividerText}>or</Text>
               <View style={styles.dividerLine} />
-            </View>
+            </View>}
 
+            {appleAvailable && <Apple.AppleAuthenticationButton
+              buttonType={Apple.AppleAuthenticationButtonType.SIGN_IN}
+              buttonStyle={Apple.AppleAuthenticationButtonStyle.BLACK}
+              cornerRadius={12} style={{height:52,width:'100%'}} onPress={handleAppleLogin}
+            />}
             {googleAvailable && <TouchableOpacity testID="google-login-button" style={styles.googleBtn} onPress={()=>googlePoll?completeGoogle(googlePoll):handleGoogleLogin()} disabled={loading}>
               <Feather name="globe" size={20} color={Colors.primary}/>
               <Text style={styles.googleBtnText}>{googlePoll?'Finish Google sign-in':'Continue with Google'}</Text>
             </TouchableOpacity>}
             {googlePoll?<TouchableOpacity onPress={()=>setGooglePoll('')}><Text style={{textAlign:'center',color:Colors.secondary}}>Cancel Google sign-in</Text></TouchableOpacity>:null}
 
-            <TouchableOpacity
+            {services.phone && <TouchableOpacity
               testID="phone-login-button"
               style={styles.phoneBtn}
               onPress={() => router.replace('/phone-login')}
@@ -178,7 +202,7 @@ export default function LoginScreen() {
             >
               <Feather name="smartphone" size={20} color={Colors.primary} />
               <Text style={styles.phoneBtnText}>Continue with Phone</Text>
-            </TouchableOpacity>
+            </TouchableOpacity>}
           </View>
 
           <TouchableOpacity
@@ -189,6 +213,9 @@ export default function LoginScreen() {
             <Text style={styles.switchText}>
               Don’t have an account? <Text style={styles.switchTextBold}>Sign Up</Text>
             </Text>
+          </TouchableOpacity>
+          <TouchableOpacity accessibilityRole="link" onPress={()=>router.push('/privacy')} style={{paddingVertical:12}}>
+            <Text style={{color:Colors.primaryDark,textAlign:'center',fontWeight:'600'}}>Privacy & account deletion</Text>
           </TouchableOpacity>
         </ScrollView>
       </KeyboardAvoidingView>

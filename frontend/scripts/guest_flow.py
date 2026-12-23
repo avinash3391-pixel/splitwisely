@@ -4,6 +4,7 @@ Requires Playwright and Chromium. Use clean URL serving for the Expo static expo
 
 import os
 import uuid
+from openpyxl import load_workbook
 from playwright.sync_api import sync_playwright, expect
 
 url = "http://127.0.0.1:8081"
@@ -111,6 +112,18 @@ with sync_playwright() as pl:
         shot("activity")
         txt("Account").click()
         shot("account")
+        txt("Privacy, preferences & data export").click()
+        with p.expect_download() as all_groups:
+            click("account-excel")
+        assert "all-groups" in all_groups.value.suggested_filename
+        with open(all_groups.value.path(), "rb") as data:
+            assert load_workbook(data)["Summary"]["D4"].value == 175
+        txt("Privacy & account deletion").click()
+        txt("Splitwisely privacy").wait_for()
+        shot("privacy")
+        txt("Back").click()
+        txt("Privacy & preferences").wait_for()
+        txt("Back").click()
         click("logout-btn")
         t("login-email-input").wait_for()
         p.emulate_media(color_scheme="dark")
@@ -135,6 +148,16 @@ with sync_playwright() as pl:
         click("balances-tab")
         txt("All settled up!").wait_for()
         shot("settled")
+        with p.expect_download() as file:
+            click("export-btn")
+        report = file.value
+        assert report.suggested_filename.endswith(".xlsx")
+        with open(report.path(), "rb") as data:
+            book = load_workbook(data)
+        assert book["Expenses"]["C4"].value == "Birthday cake"
+        assert book["Payments"]["F4"].value == 87.50
+        assert book["Balances"]["H4"].value == book["Balances"]["H5"].value == 0
+        print("Excel download verified")
         click("back-btn")
         txt("Friends").click()
         txt("View settled friends (1)").click()
@@ -143,6 +166,15 @@ with sync_playwright() as pl:
         click("logout-btn")
         login("alex")
         click("overview-btn")
+        click("quick-analytics-btn")
+        txt("YOUR TOTAL SHARE · INR").wait_for()
+        txt("₹87.50").wait_for()
+        shot("analytics")
+        click("period-7")
+        txt("₹87.50").wait_for()
+        p.goto(url+"/delete-account")
+        txt("Delete your Splitwisely account").wait_for()
+        shot("deletion")
         assert not errors, errors
         print("PASS")
     finally:

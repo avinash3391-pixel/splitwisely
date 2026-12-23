@@ -29,7 +29,7 @@ export default function JoinGroup() {
     } catch { setError('This invitation is invalid, expired, or unavailable.'); }
     finally { setBusy(false); }
   }
-  useEffect(() => { if (code && !loading) { setValue(code); void check(code); } }, [code, loading, user?.user_id]);
+  useEffect(() => { if (code && !loading) { const task=setTimeout(()=>{setValue(code); void check(code);},0); return ()=>clearTimeout(task); } }, [code, loading, user?.user_id]);
   async function accept() {
     if (!checked || busy) return;
     setBusy(true); setError('');

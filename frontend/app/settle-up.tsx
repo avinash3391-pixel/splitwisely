@@ -1,3 +1,4 @@
+import { validPaymentAmount, upiUri } from '../src/utils/upi';
 import {Alert} from '../src/utils/dialog';
 import {useUiStyles, type Palette} from '../src/context/AppearanceContext';
 import {MotionTouchable as TouchableOpacity} from '../src/components/Motion';
@@ -11,6 +12,7 @@ import * as Linking from 'expo-linking';
 import { Feather } from '@expo/vector-icons';
 import { useAuth } from '../src/context/AuthContext';
 import CurrencyPicker from '../src/components/CurrencyPicker';
+import { operationId } from '../src/utils/offline';
 import { api } from '../src/utils/api';
 import { Spacing, BorderRadius } from '../src/utils/colors';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -22,17 +24,15 @@ export default function SettleUpScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ groupId?: string; groupName?: string }>();
 
+  const [paymentId] = useState(operationId);
   const [groups, setGroups] = useState<Group[]>([]);
   const [selectedGroupId, setSelectedGroupId] = useState(params.groupId || '');
   const [fromUser, setFromUser] = useState(user?.user_id || '');
   const [toUser, setToUser] = useState('');
   const [amount, setAmount] = useState('');
+  const validAmount = validPaymentAmount(amount);
   const [currency, setCurrency] = useState(user?.default_currency || 'USD');
   const [loading, setLoading] = useState(false);
-
-  useEffect(() => {
-    fetchGroups();
-  }, []);
 
   const fetchGroups = async () => {
     try {
@@ -46,21 +46,25 @@ export default function SettleUpScreen() {
     }
   };
 
+  useEffect(() => {
+    void Promise.resolve().then(fetchGroups);
+  }, []);
+
   const selectedGroup = groups.find(g => g.group_id === selectedGroupId);
 
   async function openUpi(){
-    if(currency!=='INR'||fromUser!==user?.user_id||!toUser||!Number.isFinite(Number(amount))||Number(amount)<=0){Alert.alert('UPI payment','Select an INR payment from your account to another member.');return;}
+    if(currency!=='INR'||fromUser!==user?.user_id||!toUser||!validAmount||toUser===fromUser){Alert.alert('UPI payment','Select an INR payment from your account to another member.');return;}
     try{
       const recipient=await api.get('/api/groups/'+selectedGroupId+'/payment-address/'+toUser);
       if(!recipient.upi_id){Alert.alert('UPI unavailable','The recipient has not added a UPI address.');return;}
-      const uri='upi://pay?pa='+encodeURIComponent(recipient.upi_id)+'&pn='+encodeURIComponent(recipient.name)+'&am='+encodeURIComponent(Number(amount).toFixed(2))+'&cu=INR';
+      const uri=upiUri(recipient,amount);
       Alert.alert('Verify recipient','Confirm '+recipient.upi_id+' in your UPI app. Record payment here only after it succeeds.',[{text:'Cancel',style:'cancel'},{text:'Open UPI app',onPress:()=>Linking.openURL(uri).catch(()=>Alert.alert('No UPI app available'))}]);
     }catch(e:any){Alert.alert('UPI unavailable',e.message);}
   }
   const handleSubmit = async () => {
     if (!selectedGroupId) { Alert.alert('Error', 'Select a group'); return; }
     if (!toUser) { Alert.alert('Error', 'Select who you are paying'); return; }
-    if (!amount || parseFloat(amount) <= 0) { Alert.alert('Error', 'Enter a valid amount'); return; }
+    if (!validAmount) { Alert.alert('Error', 'Enter a valid amount'); return; }
     if (fromUser === toUser) { Alert.alert('Error', 'Cannot pay yourself'); return; }
 
     setLoading(true);
@@ -69,14 +73,15 @@ export default function SettleUpScreen() {
         group_id: selectedGroupId,
         from_user: fromUser,
         to_user: toUser,
-        amount: parseFloat(amount),
+        amount: Number(amount),
+        operation_id: paymentId,
         currency,
       });
       Alert.alert('Success', 'Payment recorded!', [
         { text: 'OK', onPress: () => router.back() }
       ]);
-    } catch {
-      Alert.alert('Error', 'Failed to record payment');
+    } catch (e:any) {
+      Alert.alert('Could not confirm payment', e.message || 'Check the group history before retrying.');
     } finally {
       setLoading(false);
     }

@@ -55,7 +55,7 @@ export default function AddExpenseScreen() {
   const [multiPayer, setMultiPayer] = useState(false);
   const [payerAmounts, setPayerAmounts] = useState<Record<string,string>>({});
   const [originalParticipants,setOriginalParticipants]=useState<string[]|null>(null);
-  const [excluded, setExcluded] = useState<string[]>([]);
+  const [changedExclusions, setExcluded] = useState<string[]|null>(null);
   const [notes, setNotes] = useState('');
   const [splitType, setSplitType] = useState(user?.default_split || 'equal');
   const [splitValues, setSplitValues] = useState<Record<string, string>>({});
@@ -65,7 +65,7 @@ export default function AddExpenseScreen() {
 
   useEffect(()=>{
     const draft=!params.editId?takeReceiptDraft():null;
-    if(draft){setDescription(draft.description);setAmount(draft.amount);setCurrency(draft.currency);setCategory(draft.category);setItems(draft.items);setItemized(draft.items.length>0);if(draft.date)setExpenseDate(draft.date);if(draft.fxQuoteId)setFxQuoteId(draft.fxQuoteId);}
+    if(draft)queueMicrotask(()=>{setDescription(draft.description);setAmount(draft.amount);setCurrency(draft.currency);setCategory(draft.category);setItems(draft.items);setItemized(draft.items.length>0);if(draft.date)setExpenseDate(draft.date);if(draft.fxQuoteId)setFxQuoteId(draft.fxQuoteId);});
 
     api.get('/api/currencies').then((rows:any[])=>setCurrencyRows(rows.map(r=>r.code))).catch(()=>{});
     if(params.editId)api.get('/api/expenses/'+params.editId).then(e=>{
@@ -95,7 +95,7 @@ export default function AddExpenseScreen() {
   },[params.editId,user]);
 
   const selectedGroup = groups.find(g => g.group_id === selectedGroupId);
-  useEffect(()=>{if(originalParticipants&&selectedGroup){setExcluded(selectedGroup.members.filter(m=>!originalParticipants.includes(m.user_id)).map(m=>m.user_id));setOriginalParticipants(null);}},[originalParticipants,selectedGroup]);
+  const excluded = changedExclusions ?? (originalParticipants && selectedGroup ? selectedGroup.members.filter(m=>!originalParticipants.includes(m.user_id)).map(m=>m.user_id) : []);
 
   const aiCategorize = async () => {
     if (!description.trim() || category !== 'Others') return;
@@ -310,7 +310,7 @@ export default function AddExpenseScreen() {
 
           {!itemized && selectedGroup && <View style={styles.field}>
             <Text style={styles.fieldLabel}>SPLIT BETWEEN</Text>
-            {selectedGroup.members.filter(m=>!m.inactive).map(m => <TouchableOpacity key={m.user_id} accessibilityRole="checkbox" aria-checked={!excluded.includes(m.user_id)} accessibilityState={{checked: !excluded.includes(m.user_id)}} onPress={()=>setExcluded(old=>old.includes(m.user_id)?old.filter(x=>x!==m.user_id):[...old,m.user_id])} style={styles.splitInputRow}>
+            {selectedGroup.members.filter(m=>!m.inactive).map(m => <TouchableOpacity key={m.user_id} accessibilityRole="checkbox" aria-checked={!excluded.includes(m.user_id)} accessibilityState={{checked: !excluded.includes(m.user_id)}} onPress={()=>setExcluded(excluded.includes(m.user_id)?excluded.filter(x=>x!==m.user_id):[...excluded,m.user_id])} style={styles.splitInputRow}>
               <Text style={styles.splitMemberName}>{m.user_id === user?.user_id ? 'You' : m.name}</Text><Feather name={excluded.includes(m.user_id)?'square':'check-square'} size={22} color={Colors.primaryDark}/>
             </TouchableOpacity>)}
           </View>}

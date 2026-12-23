@@ -73,6 +73,9 @@ async def test_multi_user_expense_invite_friend_and_recurring_workflows(monkeypa
             assert {x["currency"] for x in (await req("GET",f"/groups/{gid}/export",at))["by_currency"]}=={"USD","INR"}
             assert (await req("GET","/analytics/spending?currency=INR",at))["total_spent"]==50
 
+            old = await req("POST","/expenses",at,{**payload,"expense_date":"2020-01-01"})
+            assert (await req("GET","/analytics/spending?currency=INR",at))["total_spent"] == 50
+            await req("DELETE",f"/expenses/{old['expense_id']}",at)
             request=await req("POST","/friends/requests",ct,{"identifier":b["email"]})
             rid=request["request_id"]
             await req("POST",f"/friends/requests/{rid}/respond",at,{"action":"accept"},expected=404)
@@ -106,13 +109,23 @@ async def test_multi_user_expense_invite_friend_and_recurring_workflows(monkeypa
             found=await req("GET","/expenses/search/all?currency=INR&start_date=2026-01-10&end_date=2026-01-10",at)
             assert item_id in [e["expense_id"] for e in found]
             import base64
-            image=base64.b64encode(b"\x89PNG\r\n\x1a\nfixture").decode()
+            from PIL import Image
+            from io import BytesIO
+            buf = BytesIO()
+            Image.new("RGB", (2, 2), "white").save(buf, format="PNG")
+            image = base64.b64encode(buf.getvalue()).decode()
+            await req("PUT",f"/expenses/{item_id}/receipt",at,{"image_base64":"aW52YWxpZA=="},expected=400)
             await req("PUT",f"/expenses/{item_id}/receipt",at,{"image_base64":image})
-            assert (await req("GET",f"/expenses/{item_id}/receipt",bt))["image_base64"]==image
+            attachment = await req("GET",f"/expenses/{item_id}/receipt",bt)
+            assert attachment["mime"]=="image/jpeg"
+            assert Image.open(BytesIO(base64.b64decode(attachment["image_base64"]))).size == (2, 2)
             await req("GET",f"/expenses/{item_id}/receipt",ct,expected=404)
             await req("DELETE",f"/expenses/{item_id}/receipt",at)
             await req("GET",f"/expenses/{item_id}/receipt",bt,expected=404)
-            payment=await req("POST","/settlements",bt,{"group_id":gid,"from_user":bid,"to_user":aid,"amount":1,"currency":"INR"})
+            transfer={"group_id":gid,"from_user":bid,"to_user":aid,"amount":1,"currency":"INR","operation_id":uuid.uuid4().hex}
+            payment=await req("POST","/settlements",bt,transfer)
+            assert payment==await req("POST","/settlements",bt,transfer)
+            await req("POST","/settlements",bt,{**transfer,"amount":2},expected=409)
             pid=payment["settlement_id"]
             before=await req("GET",f"/groups/{gid}/balances",at)
             await req("POST",f"/settlements/{pid}/void",ct,{"reason":"wrong amount"},expected=404)
@@ -123,6 +136,15 @@ async def test_multi_user_expense_invite_friend_and_recurring_workflows(monkeypa
             await req("PUT","/account/preferences",bt,{"upi_id":"bob@bank","default_split":"shares","push_enabled":False})
             assert (await req("GET",f"/groups/{gid}/payment-address/{bid}",at))["upi_id"]=="bob@bank"
             await req("GET",f"/groups/{gid}/payment-address/{bid}",ct,expected=404)
+            await req("POST","/settlements",bt,transfer,expected=409)
+            from openpyxl import load_workbook
+            await req("GET", f"/groups/{gid}/export?format=xlsx", ct, expected=404)
+            for path in (f"/groups/{gid}/export", "/account/export"):
+                response = await client.get("/api"+path+"?format=xlsx", headers={"Authorization":"Bearer "+at})
+                assert response.status_code==200 and "no-store" in response.headers["cache-control"]
+                book = load_workbook(BytesIO(response.content))
+                assert "Dinner edited" in [cell.value for cell in book["Expenses"]["C"]]
+                assert pid not in [cell.value for cell in book["Payments"]["G"]]
             assert (await req("GET","/account/export",at))["profile"]["user_id"]==aid
             await req("PUT",f"/groups/{gid}/settings",bt,{"name":"Not allowed"},expected=403)
             await req("PUT",f"/groups/{gid}/settings",at,{"name":"Renamed","type":"trip","archived":True})

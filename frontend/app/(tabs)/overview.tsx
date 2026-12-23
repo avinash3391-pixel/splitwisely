@@ -16,10 +16,12 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { UserBalance, Activity } from '../../src/types';
 
 export default function DashboardScreen() {
+  const [now,setNow]=useState(Date.now);
   const {Colors,styles}=useUiStyles(makeStyles);
   const { user, offline } = useAuth();
   const router = useRouter();
   const [balance, setBalance] = useState<UserBalance | null>(null);
+  const [scanner,setScanner]=useState(false);
   const [selectedCurrency, setSelectedCurrency] = useState('');
   const [activities, setActivities] = useState<Activity[]>([]);
   const [loading, setLoading] = useState(true);
@@ -28,13 +30,14 @@ export default function DashboardScreen() {
   const [fetchError,setFetchError]=useState(false);
 
   const fetchData = useCallback(async () => {
+    void api.get('/api/capabilities').then(flags=>setScanner(flags.receipt_scan)).catch(()=>setScanner(false));
     if(user?.user_id) void pendingExpenses(user.user_id).then(rows=>setPendingCount(rows.length)).catch(()=>setPendingCount(null));
     try {
       const [balanceData, activityData] = await Promise.all([
         api.get('/api/user/balance'),
         api.get('/api/activities'),
       ]);
-      setBalance(balanceData);
+      setNow(Date.now());setBalance(balanceData);
       setFetchError(false);
       setActivities(activityData.slice(0, 10));
     } catch (e) {
@@ -44,7 +47,7 @@ export default function DashboardScreen() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [user?.user_id]);
+  }, [user]);
 
   useFocusEffect(
     useCallback(() => {
@@ -67,7 +70,7 @@ export default function DashboardScreen() {
   };
 
   const getTimeAgo = (dateStr: string) => {
-    const diff = Date.now() - new Date(dateStr).getTime();
+    const diff = now - new Date(dateStr).getTime();
     const mins = Math.floor(diff / 60000);
     if (mins < 1) return 'Just now';
     if (mins < 60) return `${mins}m ago`;
@@ -105,14 +108,14 @@ export default function DashboardScreen() {
           >
             <Feather name="search" size={22} color={Colors.primary} />
           </TouchableOpacity>
-          <TouchableOpacity
+          {scanner && <TouchableOpacity
             testID="receipt-scanner-btn"
             style={[styles.scanBtn, { marginLeft: 8 }]}
             onPress={() => router.push('/receipt-scanner')}
             activeOpacity={0.7}
           >
             <Feather name="camera" size={22} color={Colors.primary} />
-          </TouchableOpacity>
+          </TouchableOpacity>}
         </View>
 
         {currencyRows.length > 1 && <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{marginBottom: 12}}>
@@ -210,7 +213,7 @@ export default function DashboardScreen() {
             <Text style={styles.quickActionSmallText}>Groups</Text>
           </TouchableOpacity>
 
-          <TouchableOpacity
+          {scanner && <TouchableOpacity
             testID="quick-receipt-btn"
             style={styles.quickActionBtnSmall}
             onPress={() => router.push('/receipt-scanner')}
@@ -218,7 +221,7 @@ export default function DashboardScreen() {
           >
             <Feather name="camera" size={18} color={Colors.primary} />
             <Text style={styles.quickActionSmallText}>Scan</Text>
-          </TouchableOpacity>
+          </TouchableOpacity>}
         </View>
 
         {/* People Balances */}

@@ -1,3 +1,43 @@
+# Splitwisely V2 release checklist
+
+## Candidate for device testing · 23 December 2026
+
+The current branch is `feature/reference-flows`. Start with the [local setup and Excel instructions](README.md). The older reference-flow report describes a previous SDK 54 build.
+
+### Application and services
+
+| Capability | Configuration and verification |
+| --- | --- |
+| Email signup, login and password reset | Set the SMTP variables on the server. Verify sender delivery, code expiry, replay rejection and revocation of old sessions after password reset. |
+| Groups, friends, guests, split expenses, comments and history | Test a private invite between installed apps and a browser. Check guest history before and after claiming a seat. |
+| Manual settlement and UPI | Save a recipient UPI ID under Account. On a phone, select an outgoing INR settlement. Check the recipient and amount in the payment app. Only record a completed payment. No bank callbacks or automatic reconciliation are implemented. |
+| Spending, dark mode and Excel | Compare analytics to the expense date and your share. Check both themes, larger text, Excel sharing, currency separation and reversed payments on both platforms. |
+| Offline expenses | Reopen offline, queue an expense and reconnect. Confirm a single saved entry. Check the outbox before changing accounts. Automatic retries run in the foreground. |
+| Google | Set the server client ID, secret and HTTPS redirect URI ending in `/api/auth/google/callback`. Test cancellation and return to the app. On native iOS the Google button is paired with enabled Apple sign-in. |
+| Apple | Enable the native capability and set `EXPO_PUBLIC_APPLE_SIGN_IN=true` at build time. Configure the matching bundle ID, team ID, key ID and private signing key on the backend. Check private relay addresses, subsequent sign-in and account deletion with fresh authorization. |
+| Phone OTP | Configure Twilio Verify with six-digit codes. Use real test numbers. Leave development OTP and legacy Google authentication disabled. |
+| Receipt recognition | Set server-side OpenAI credentials and a vision-capable model. Try unclear photos and discounts. Confirm the result stays editable until saved. |
+| Currency conversion | Frankfurter supplies dated USD reference rates by default. Latest rates are cached for one hour. Historical requests require an exact date. Quotes can prefill new expenses and do not change past balances. Optional HTTPS provider overrides are documented in the backend environment example. Review production usage terms and availability for your currencies. |
+| Notifications | Configure the EAS project and platform push credentials. Use an EAS file secret for Android Google services. Confirm foreground, cold start, disabled notifications and logout. |
+
+### Deployment and store accounts
+
+1. Configure a private managed MongoDB deployment, backups, restore testing, alerts and HTTPS hosting. On a restored copy, run `python audit_database.py` and `python migrate_v2.py`. Review any discrepancies. Before writing metadata, take a tested backup and stop API writes. Run `python migrate_v2.py --apply-safe`, then repeat the audit. Verify group balances and receipt access.
+2. Deploy the backend with `APP_ENV=production`, explicit database configuration, HTTPS CORS origins and SMTP. Check `/health`. Keep signing keys and provider secrets in the hosting secret manager. Confirm logs redact authorization codes and invitation links.
+3. Confirm `ANDROID_PACKAGE`, `IOS_BUNDLE_ID`, `EXPO_PUBLIC_APP_URL`, `EXPO_PUBLIC_BACKEND_URL`, `EXPO_PUBLIC_EAS_PROJECT_ID` and `EXPO_PUBLIC_SUPPORT_EMAIL` in the EAS production environment. Local builds retain the existing development identifiers. Match the Maestro app IDs to your preview identifiers.
+4. Run `npx expo export --platform web --output-dir dist-web` in frontend with the production public URLs. Provide the Play signing certificate SHA-256 fingerprint and Apple team ID to `node scripts/links.cjs dist-web` using the environment variables in `.env.example`. Publish the generated .well-known files as JSON over HTTPS without redirects. Serve clean URLs for `/join`, `/privacy` and `/delete-account` and rewrite dynamic group and expense paths to their Expo HTML routes.
+5. Review the privacy text, retention policy, data collection disclosures, support contact and account deletion path against actual server operations. Review recovery from partial multi-collection writes and deletion when a group has no eligible replacement owner.
+6. Run the Maestro flows in `.eas/workflows/native-e2e.yml` against an isolated preview API with disposable accounts from `backend/seed_native_e2e.py`. Check camera, contacts, private links, push, offline recovery, UPI and Excel on physical Android and iOS devices.
+7. With store signing and accounts ready, build with `eas build --platform android --profile production` and `eas build --platform ios --profile production`. Verify builds through Play internal testing and TestFlight before requesting public release. Prepare store text, screenshots and review access.
+
+### Validation scope
+
+Local regression coverage includes a real disposable MongoDB, Chromium in narrow light and dark layouts, workbook read-back, TypeScript, ESLint, the Expo configuration check, native project generation and platform JavaScript exports. Provider tests use simulated identity, mail, SMS and recognition responses. Native secure storage and payment-app handoff still need device verification. No production credentials or real user data were used.
+
+
+<details>
+<summary>Historical milestones and previous setup notes</summary>
+
 # Splitwisely V2 — release candidate development
 
 Do not deploy this branch as a public production release until the acceptance gates below pass. The main branch remains untouched.
@@ -33,8 +73,8 @@ From the repository root:
 
 ```powershell
 git fetch origin
-git switch feature/splitwisely-v2-production-ready
-git pull --ff-only origin feature/splitwisely-v2-production-ready
+git switch feature/reference-flows
+git pull --ff-only origin feature/reference-flows
 docker compose up --build -d
 cd frontend
 Copy-Item .env.example .env
@@ -48,7 +88,7 @@ Only copy .env.example if .env does not exist. Local Docker Compose exposes the 
 
 # Splitwisely V2 functional milestone
 
-Branch: feature/splitwisely-v2-production-ready
+Branch: feature/reference-flows
 
 This branch contains functional changes, not a certified production release. Do not merge before the acceptance gates below pass. The existing main branch is retained. Mobile visual/motion redesign is intentionally deferred until feature and security acceptance.
 
@@ -91,10 +131,10 @@ This branch contains functional changes, not a certified production release. Do 
 From the repo root:
 ```powershell
 git fetch origin
-git switch feature/splitwisely-v2-production-ready
-git pull --ff-only origin feature/splitwisely-v2-production-ready
+git switch feature/reference-flows
+git pull --ff-only origin feature/reference-flows
 ```
-If the local branch does not exist, use `git switch --track origin/feature/splitwisely-v2-production-ready` after fetch.
+If the local branch does not exist, use `git switch --track origin/feature/reference-flows` after fetch.
 
 Backend: start a local MongoDB service, copy backend/.env.example to backend/.env if no local configuration exists, then:
 ```powershell
@@ -123,3 +163,5 @@ $env:RUN_MONGO_TESTS='true'
 python -m pytest -q tests/test_v2_core.py tests/test_v2_mongo.py
 ```
 The integration suite uses a randomly named temporary database. CI web export is not native device end-to-end coverage. Before any production release, inspect the latest branch Actions result and complete the remaining gates.
+
+</details>

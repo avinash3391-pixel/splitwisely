@@ -22,6 +22,7 @@ const FREQUENCIES = [
 ];
 
 export default function RecurringExpenseScreen() {
+  const [now,setNow]=useState(Date.now);
   const {Colors,styles}=useUiStyles(makeStyles);
   const { user } = useAuth();
   const router = useRouter();
@@ -39,11 +40,6 @@ export default function RecurringExpenseScreen() {
   const [recurringList, setRecurringList] = useState<any[]>([]);
   const [showForm, setShowForm] = useState(false);
 
-  useEffect(() => {
-    fetchGroups();
-    fetchRecurring();
-  }, []);
-
   const fetchGroups = async () => {
     try {
       const data = await api.get('/api/groups');
@@ -57,13 +53,18 @@ export default function RecurringExpenseScreen() {
   const fetchRecurring = async () => {
     try {
       const data = await api.get('/api/recurring-expenses');
-      setRecurringList(data);
+      setNow(Date.now());setRecurringList(data);
     } catch (e) {
       console.error(e);
     }
   };
 
 
+
+  useEffect(() => {
+    void Promise.resolve().then(fetchGroups);
+    void Promise.resolve().then(fetchRecurring);
+  }, []);
 
   const handleCreate = async () => {
     if (!description.trim() || !amount || parseFloat(amount) <= 0) {
@@ -237,8 +238,8 @@ export default function RecurringExpenseScreen() {
                 <View style={styles.recurringActions}>
                   <TouchableOpacity
                     testID={`trigger-${rec.recurring_id}`}
-                    disabled={new Date(rec.next_due).getTime() > Date.now()}
-                    style={[styles.triggerBtn, {opacity: new Date(rec.next_due).getTime() > Date.now() ? 0.45 : 1}]}
+                    disabled={new Date(rec.next_due).getTime() > now}
+                    style={[styles.triggerBtn, {opacity: new Date(rec.next_due).getTime() > now ? 0.45 : 1}]}
                     onPress={() => triggerRecurring(rec.recurring_id)}
                     activeOpacity={0.7}
                   >

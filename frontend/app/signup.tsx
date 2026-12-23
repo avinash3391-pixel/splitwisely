@@ -129,6 +129,9 @@ export default function SignupScreen() {
               Already have an account? <Text style={styles.switchTextBold}>Sign In</Text>
             </Text>
           </TouchableOpacity>
+          <TouchableOpacity accessibilityRole="link" onPress={()=>router.push('/privacy')} style={{paddingVertical:12}}>
+            <Text style={{color:Colors.primaryDark,textAlign:'center',fontWeight:'600'}}>Privacy & account deletion</Text>
+          </TouchableOpacity>
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>

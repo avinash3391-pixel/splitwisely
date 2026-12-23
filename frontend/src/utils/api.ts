@@ -21,7 +21,7 @@ class ApiClient {
 
     const url = `${BACKEND_URL}${endpoint}`;
     const controller=new AbortController();
-    const timer=setTimeout(()=>controller.abort(),20000);
+    const timer=setTimeout(()=>controller.abort(),endpoint.includes('xlsx') || endpoint.includes('/ai/') ? 60000 : 20000);
     let response:Response;
     try{response=await fetch(url,{...options,headers,signal:controller.signal});}finally{clearTimeout(timer);}
 
@@ -32,6 +32,7 @@ class ApiClient {
       throw new ApiError(response.status,detail || `Request failed: ${response.status}`);
     }
 
+    if (response.headers.get('content-type')?.includes('spreadsheetml.sheet')) return response.arrayBuffer();
     return response.headers.get('content-type')?.includes('text/csv') ? response.text() : response.json();
   }
 

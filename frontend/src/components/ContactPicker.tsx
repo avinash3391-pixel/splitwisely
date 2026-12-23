@@ -5,7 +5,7 @@ import {
   FlatList, ActivityIndicator, Alert
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import * as Contacts from 'expo-contacts';
+import * as Contacts from 'expo-contacts/legacy';
 import { Spacing, BorderRadius, getAvatarColor, getInitials } from '../utils/colors';
 import { Contact } from '../types';
 
@@ -18,32 +18,17 @@ interface ContactPickerProps {
 export default function ContactPicker({ onSelectContact, onClose, visible }: ContactPickerProps) {
   const {Colors,styles}=useUiStyles(makeStyles);
   const [contacts, setContacts] = useState<Contact[]>([]);
-  const [filteredContacts, setFilteredContacts] = useState<Contact[]>([]);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [permissionDenied, setPermissionDenied] = useState(false);
   const [manualEntry, setManualEntry] = useState('');
   const [showManualEntry, setShowManualEntry] = useState(false);
 
-  useEffect(() => {
-    if (visible) {
-      loadContacts();
-    }
-  }, [visible]);
-
-  useEffect(() => {
-    if (search) {
-      const filtered = contacts.filter(
-        (c) =>
-          c.name?.toLowerCase().includes(search.toLowerCase()) ||
-          c.phoneNumbers?.some((p) => p.number.includes(search)) ||
-          c.emails?.some((e) => e.email.toLowerCase().includes(search.toLowerCase()))
-      );
-      setFilteredContacts(filtered);
-    } else {
-      setFilteredContacts(contacts);
-    }
-  }, [search, contacts]);
+  const filteredContacts = search ? contacts.filter(c =>
+    c.name?.toLowerCase().includes(search.toLowerCase()) ||
+    c.phoneNumbers?.some(p => p.number.includes(search)) ||
+    c.emails?.some(e => e.email.toLowerCase().includes(search.toLowerCase()))
+  ) : contacts;
 
   const loadContacts = async () => {
     setLoading(true);
@@ -69,7 +54,7 @@ export default function ContactPicker({ onSelectContact, onClose, visible }: Con
         }));
 
       setContacts(validContacts);
-      setFilteredContacts(validContacts);
+
     } catch (error) {
       console.error('Error loading contacts:', error);
       Alert.alert('Error', 'Failed to load contacts');
@@ -77,6 +62,10 @@ export default function ContactPicker({ onSelectContact, onClose, visible }: Con
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    if (visible) void Promise.resolve().then(loadContacts);
+  }, [visible]);
 
   const handleSelectPhone = (contact: Contact, phone: string) => {
     onSelectContact({
