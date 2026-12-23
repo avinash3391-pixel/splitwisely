@@ -86,6 +86,7 @@ jobs:
           curl --retry 20 --retry-delay 1 --retry-connrefused -fsS http://127.0.0.1:8000/health
           curl --retry 10 --retry-delay 1 --retry-connrefused -fsS http://127.0.0.1:8081/ >/dev/null
           python scripts/guest_flow.py
+          python scripts/phone_layout.py
       - run: npx expo export --platform android --output-dir dist-android
         env:
           EXPO_PUBLIC_BACKEND_URL: http://10.0.2.2:8000

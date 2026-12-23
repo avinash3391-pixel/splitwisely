@@ -293,7 +293,7 @@ const makeStyles=(Colors:Palette)=>StyleSheet.create({
     borderWidth: 1, borderColor: Colors.border, paddingHorizontal: Spacing.md,
   },
   phonePrefix: { fontSize: 18, fontWeight: '600', color: Colors.textSecondary, marginRight: Spacing.sm },
-  phoneInput: { flex: 1, fontSize: 18, color: Colors.textPrimary, paddingVertical: Spacing.md },
+  phoneInput: { flex: 1, minWidth: 0, width: 0, fontSize: 18, color: Colors.textPrimary, paddingVertical: Spacing.md },
   primaryBtn: {
     backgroundColor: Colors.primary, borderRadius: BorderRadius.md,
     minHeight: 56, justifyContent: 'center', alignItems: 'center',
@@ -301,10 +301,10 @@ const makeStyles=(Colors:Palette)=>StyleSheet.create({
   },
   primaryBtnText: { color: Colors.textInverse, fontSize: 17, fontWeight: '600' },
   otpContainer: {
-    flexDirection: 'row', justifyContent: 'space-between', gap: Spacing.sm,
+    flexDirection: 'row', width:'100%', maxWidth:352, alignSelf:'center', gap: Spacing.sm,
   },
   otpInput: {
-    flex: 1, aspectRatio: 1, maxWidth: 52,
+    flex: 1, width: 0, minWidth: 0, height: 52, paddingHorizontal: 0,
     backgroundColor: Colors.surface, borderRadius: BorderRadius.md,
     borderWidth: 2, borderColor: Colors.border,
     fontSize: 24, fontWeight: '700', textAlign: 'center', color: Colors.textPrimary,
